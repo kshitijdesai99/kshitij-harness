@@ -12,7 +12,7 @@ import (
 func TestCompactMemoryBudgetDefaultsAndExplicitOverrides(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	defaults, err := config.Load()
-	if err != nil || defaults.MemoryMaxTokens != 500 || defaults.SummaryMaxTokens != 2500 || defaults.MapCap != 0 {
+	if err != nil || defaults.MemoryMaxTokens != 300 || defaults.SummaryMaxTokens != 2500 || defaults.MapCap != 0 {
 		t.Fatalf("compact defaults: %+v: %v", defaults, err)
 	}
 	for _, budget := range []int{0, 500, 4000, 12345} {
@@ -22,6 +22,25 @@ func TestCompactMemoryBudgetDefaultsAndExplicitOverrides(t *testing.T) {
 		got, err := config.Load()
 		if err != nil || got.MemoryMaxTokens != budget {
 			t.Fatalf("explicit budget %d: %+v: %v", budget, got, err)
+		}
+	}
+}
+
+func TestBackgroundLearningExplicitConfig(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(config.Dir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for json, want := range map[string]string{
+		`{}`: "off", `{"memory_model":null}`: "off", `{"memory_model":"off"}`: "off",
+		`{"memory_model":""}`: "", `{"memory_model":"custom"}`: "custom",
+	} {
+		if err := os.WriteFile(filepath.Join(config.Dir(), "config.json"), []byte(json), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load()
+		if err != nil || cfg.MemoryModel != want {
+			t.Fatalf("%s: model=%q err=%v, want %q", json, cfg.MemoryModel, err, want)
 		}
 	}
 }
@@ -43,7 +62,7 @@ func TestCriticalMemoryBudgetRoundTrip(t *testing.T) {
 		} else if value > int(^uint(0)>>1)/4 {
 			wantChars = int(^uint(0) >> 1)
 		}
-		if err != nil || got.CriticalMemoryMaxTokens != value || got.CriticalMemoryChars() != wantChars || got.MemoryMaxTokens != 500 {
+		if err != nil || got.CriticalMemoryMaxTokens != value || got.CriticalMemoryChars() != wantChars || got.MemoryMaxTokens != 300 {
 			t.Fatalf("critical budget %d: %+v: %v", value, got, err)
 		}
 	}

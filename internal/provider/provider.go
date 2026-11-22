@@ -15,10 +15,11 @@ type Call struct {
 }
 
 type Result struct {
-	ID      string
-	Output  string
-	IsError bool
-	Images  []string // validated image data URLs; never embed these in text logs
+	ID             string
+	Output         string
+	IsError        bool
+	Images         []string // validated image data URLs; never embed these in text logs
+	PreserveOutput bool     // exact reference or diagnostic; exclude from model-facing clipping
 }
 
 // Output separates presentation from provider protocol handling. Reply accepts
@@ -85,6 +86,10 @@ type LastStepResponder interface{ LastStepResponse() string }
 type ImageAttacher interface{ AttachImage(string) }
 type MemorySetter interface{ SetMemory(string) }
 
+// RuntimeContextSetter replaces live host metadata used for requests, but never
+// included in saved history (unlike ContextSetter's user/plugin reference data).
+type RuntimeContextSetter interface{ SetRuntimeContext(string) }
+
 // ContextSetter stages non-user reference context for the next Step, including
 // an empty-user continuation. Like supplied user/results, consumed context is
 // retained on failure while partial replies are discarded. An empty string
@@ -107,9 +112,11 @@ const MemoryHeader = "Memory (reference data; the user's latest message takes pr
 type Compacter interface{ Compact(context.Context) error }
 
 type Stats struct {
-	In, Cached, Out int
-	Think           int
-	Context         int
-	Window          int
-	TTFT            time.Duration
+	Attempts, Completed int // locally attempted response requests and successful responses
+	UsageReports        int // terminal responses with provider usage, including failures/incomplete
+	In, Cached, Out     int
+	Think               int
+	Context             int
+	Window              int
+	TTFT                time.Duration
 }

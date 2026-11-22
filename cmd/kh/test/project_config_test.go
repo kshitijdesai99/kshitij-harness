@@ -573,7 +573,7 @@ func TestProjectConfigCLI(t *testing.T) {
 		found := false
 		for _, item := range second.Input {
 			output, _ := item["output"].(string)
-			if item["type"] == "function_call_output" && item["call_id"] == "cli-call-0" && strings.HasPrefix(output, "MCP-CLI-roundtrip\n\n[ecosystem snapshot] ") {
+			if item["type"] == "function_call_output" && item["call_id"] == "cli-call-0" && output == "MCP-CLI-roundtrip" {
 				found = true
 			}
 		}

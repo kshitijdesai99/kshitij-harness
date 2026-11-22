@@ -6,9 +6,9 @@ Introduced **2026-09-28** · commit `0316225`.
 
 ## Current behavior
 
-Per-turn statistics show time to first token (TTFT), elapsed time, input/cache/output/reasoning tokens, and context use. These are turn-level feedback, not an aggregate dashboard or a billing ledger. The display uses metrics supplied by the provider and does not imply support for additional backends.
+Per-turn statistics show foreground Codex response requests (including retry attempts and attempts not completed), time to first token (TTFT), elapsed time, reported fresh and cached input, output and reasoning, and the latest reported context (input plus output on the last request that reported usage). Token totals sum usage reported for all attempts, including incomplete or failed replies that report it, not just the last step. If some attempts do not report usage, the display shows coverage rather than estimating missing tokens. The attempt count is local to the transport: it includes requests that fail to reach the server and is not a count of billed calls. Auth refresh, catalog lookups, child sessions, explicit `/compact`, hosted search sub-actions, and [opt-in background learning](learning-hooks.md) are outside the turn count. Quota is not currently reported by this display; cache hits and context occupancy do not establish how much quota was used.
 
-The [roughly 5,000-token fresh-session target](project-configuration.md#compact-context-and-tool-discovery) is not a universal history cap or a guaranteed measured total. Binding guidance, user input, loaded references, tool results, and accumulated conversation history can increase actual context; use provider-reported turn metrics to assess a real request.
+The [roughly 5,000-token routine-context target](project-configuration.md#compact-context-and-tool-discovery) is not a universal history cap or a guaranteed measured total. Binding guidance, user input, loaded references, tool results, and accumulated conversation history can increase actual context; use provider-reported turn metrics to assess a real request.
 
 An identical-prompt provider comparison reported **2,239 input tokens without hosted web search** versus **6,703 with it**, with zero tool calls in either run. This isolates hosted-schema overhead for that comparison, not the full CLI greeting or a universal saving. A subsequent fresh full CLI greeting using the unchanged real-HOME configuration exited successfully and displayed **2.3k input tokens** (rounded to 0.1k), with zero tool or hosted-search actions. That CLI reading is distinct from the exact controlled comparison.
 
@@ -29,6 +29,7 @@ The goal for [verified-state Git push](shell.md#verified-git-push) is roughly te
 | 2026-10-16 | Gave statistics distinct visual styling. | `efde4fb` |
 | 2026-11-03 | Distinguished the fresh-session baseline target and controlled hosted-schema comparison from actual CLI turn usage. | Current change |
 | 2026-11-05 | Added assignment phase timing metadata separate from provider turn statistics. | Current change |
+| 2026-11-22 | Distinguished local attempts, provider-reported usage coverage, fresh/cached input, and latest measured context. | Working tree |
 
 ## Inspect
 

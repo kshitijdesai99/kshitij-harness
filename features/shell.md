@@ -6,7 +6,7 @@ Introduced 2026-09-28 · commit `84d64c8`.
 
 ## Current behavior
 
-Use `bash`; command timeout and returned output cap are configurable. [Command approval](write-approvals.md) applies, but filesystem access is unrestricted by kh, including outside the launch folder, subject to OS permissions. Execution access is not a guarantee that a command is safe.
+Use `bash`; command timeout and shell capture (`output_cap`, default 20,000 bytes plus clipping markers and status) are configurable. For exact text, read a narrow file/line range. When a larger exact capture is necessary, `exact_output: true` bypasses the [shared model-facing text budget](execution.md#current-behavior), not the shell capture cap or command approval. Shell capture marks clipping even for failures. [Command approval](write-approvals.md) applies, but filesystem access is unrestricted by kh, including outside the launch folder, subject to OS permissions. Execution access is not a guarantee that a command is safe.
 
 ## Verified Git push
 
@@ -26,6 +26,7 @@ Success requires a subsequent `ls-remote` check confirming that the remote branc
 | 2026-10-16 | Added declared outside-folder writes and process-lifetime folder approvals. | `09b6775` |
 | 2026-10-31 | Removed filesystem confinement and folder grants; retained command approval. | Current change |
 | 2026-11-05 | Added explicit verified-state delegation for a checked, committed, single-branch Git push and remote confirmation. | Current change |
+| 2026-11-22 | Preserved failed-command diagnostics and explicit exact capture within the existing command cap. | Working tree |
 
 ## Inspect
 

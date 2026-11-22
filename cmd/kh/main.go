@@ -312,7 +312,6 @@ func main() {
 		defer hooks.end()
 		ts = pluginTools(hooks, ts, console, policy)
 	}
-	ts = eco.decorateTools(ts)
 	registry, err := tools.NewRegistry(ts)
 	exit(err)
 	exposed := registry.Tools()

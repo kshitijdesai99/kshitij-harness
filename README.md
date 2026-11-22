@@ -52,9 +52,9 @@ CLI flags override configuration. See [project configuration](features/project-c
 
 ![Memory overview: recall for answers and selective background learning](diagrams/memory-architecture.svg)
 
-[Memory overview SVG](diagrams/memory-architecture.svg): answers use relevant recall; useful lessons are saved separately in the background. See [architecture](features/architecture.md) for system boundaries.
+[Memory overview SVG](diagrams/memory-architecture.svg): answers use relevant recall; opt-in learning saves useful lessons separately. See [architecture](features/architecture.md) for system boundaries.
 
-kh learns selectively from conversations and retrieves useful knowledge with provenance. Runtime notes and reusable procedures live in the database, separately from chat history and these docs. See [knowledge storage](features/knowledge-store.md), [learning](features/learning-hooks.md), [retrieval](features/keyword-recall.md), and [procedures](features/procedure-loading.md). Keyword search works without model downloads; hybrid retrieval is optional.
+kh retrieves useful knowledge with provenance and can learn selectively from conversations when opted in. Runtime notes and reusable procedures live in the database, separately from chat history and these docs. See [knowledge storage](features/knowledge-store.md), [learning](features/learning-hooks.md), [retrieval](features/keyword-recall.md), and [procedures](features/procedure-loading.md). Keyword search works without model downloads; hybrid retrieval is optional.
 
 Ask kh to delegate independent work, then integrate and verify the results. See [native agents](features/native-agents.md) for coordination and [external coding CLIs](features/external-clis.md) for shell-based integration.
 

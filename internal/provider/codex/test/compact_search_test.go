@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"kh/internal/config"
@@ -21,7 +22,13 @@ func TestCompactHostedSearchHistoryKeepsSchemaButDisablesTools(t *testing.T) {
 	if err := json.Unmarshal(before, &state); err != nil {
 		t.Fatal(err)
 	}
-	state["input"] = append(state["input"].([]any), map[string]any{"type": "web_search_call", "id": "old-search-id", "status": "completed", "action": map[string]any{"type": "search", "query": "prior research"}})
+	state["input"] = append(state["input"].([]any),
+		map[string]any{"type": "web_search_call", "id": "old-search-id", "status": "completed", "action": map[string]any{"type": "search", "query": "prior research"}},
+		map[string]any{"type": "function_call", "name": "bash", "call_id": "old-output", "arguments": `{"command":"ls"}`},
+		map[string]any{"type": "function_call_output", "call_id": "old-output", "output": strings.Repeat("oversized log ", 900), "kh_compact_output": true},
+		map[string]any{"type": "message", "role": "user", "content": "first follow-up"},
+		map[string]any{"type": "message", "role": "user", "content": "second follow-up"},
+	)
 	data, _ := json.Marshal(state)
 	if err := p.Load(data); err != nil {
 		t.Fatal(err)
@@ -42,11 +49,18 @@ func TestCompactHostedSearchHistoryKeepsSchemaButDisablesTools(t *testing.T) {
 			if body.ToolChoice != "none" || len(body.Tools) != 1 || body.Tools[0]["type"] != "web_search" {
 				t.Errorf("unsafe/incompatible compaction tools: %+v choice=%s", body.Tools, body.ToolChoice)
 			}
-			found := false
+			found, clipped := false, false
 			for _, item := range body.Input {
 				if item["type"] == "web_search_call" && item["id"] == "old-search-id" {
 					found = true
 				}
+				if item["type"] == "function_call_output" && item["call_id"] == "old-output" {
+					output, _ := item["output"].(string)
+					clipped = len(output) <= 1024 && strings.Contains(output, "output clipped")
+				}
+			}
+			if !clipped {
+				t.Error("compaction request did not retain a bounded old tool result")
 			}
 			if !found {
 				t.Error("hosted history was discarded rather than made compatible")

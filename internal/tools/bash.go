@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kh/internal/config"
+	"kh/internal/provider"
 )
 
 // Approver owns command display, prompting, and steering during approval.
@@ -26,28 +27,30 @@ func Bash(c config.Config, approval Approver) Tool {
 // A nil policy uses the configuration's initial Auto setting.
 func BashWithPolicy(c config.Config, approval Approver, policy *ApprovalPolicy) Tool {
 	timeout := time.Duration(c.TimeoutSec) * time.Second
-	return Tool{
+	t := Tool{
 		Name:        "bash",
-		Description: "Run any shell command on the user's machine, with network and filesystem access subject to OS permissions. Starts in the current dir. Commands require approval unless auto is enabled or the command is classified as safe. Use rg to search; read many files in one call (cat a b, sed -n 1,80p f). Output is capped.",
+		Description: "Run any shell command on the user's machine, with network and filesystem access subject to OS permissions. Starts in the current dir. Commands require approval unless auto is enabled or the command is classified as safe. Batch related searches and narrow numbered ranges in one call. Output is capped; if clipped, reread a narrower range before editing.",
 		Params: map[string]any{
-			"command": map[string]any{"type": "string"},
+			"command":      map[string]any{"type": "string"},
+			"exact_output": map[string]any{"type": "boolean", "description": "preserve shell capture when exact text is needed; output_cap still applies. Prefer narrow reads."},
 		},
 		Required: []string{"command"},
-		Run: func(ctx context.Context, input json.RawMessage) (string, error) {
+		RunResult: func(ctx context.Context, input json.RawMessage) (provider.Result, error) {
 			var in struct {
-				Command string
+				Command     string
+				ExactOutput bool `json:"exact_output"`
 			}
 			if json.Unmarshal(input, &in) != nil || strings.TrimSpace(in.Command) == "" {
-				return "", fmt.Errorf("need a command")
+				return provider.Result{}, fmt.Errorf("need a command")
 			}
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return provider.Result{}, err
 			}
 			if c.TimeoutSec <= 0 || int64(c.TimeoutSec) > int64((1<<63-1)/time.Second) {
-				return "", fmt.Errorf("timeout_sec must be positive and fit a time.Duration")
+				return provider.Result{}, fmt.Errorf("timeout_sec must be positive and fit a time.Duration")
 			}
 			if c.OutputCap <= 0 {
-				return "", fmt.Errorf("output_cap must be positive")
+				return provider.Result{}, fmt.Errorf("output_cap must be positive")
 			}
 			auto := c.Auto
 			if policy != nil {
@@ -58,26 +61,34 @@ func BashWithPolicy(c config.Config, approval Approver, policy *ApprovalPolicy) 
 				var err error
 				allowed, err = approval.Approve(ctx, in.Command, allowed)
 				if ctx.Err() != nil {
-					return "", ctx.Err()
+					return provider.Result{}, ctx.Err()
 				}
 				if err != nil {
-					return "", err
+					return provider.Result{}, err
 				}
 			}
 			if !allowed {
-				return "", fmt.Errorf("user said no")
+				return provider.Result{}, fmt.Errorf("user said no")
 			}
 			if err := ctx.Err(); err != nil {
-				return "", err
+				return provider.Result{}, err
 			}
 			// No profile/rc: starts without loading the user's shell setup.
 			argv := []string{"/bin/bash", "--noprofile", "--norc", "-c", in.Command}
-			return run(ctx, argv, timeout, c.OutputCap)
+			result, err := run(ctx, argv, timeout, c.OutputCap)
+			result.PreserveOutput = result.PreserveOutput || in.ExactOutput
+			return result, err
 		},
 	}
+	runResult := t.RunResult
+	t.Run = func(ctx context.Context, input json.RawMessage) (string, error) {
+		result, err := runResult(ctx, input)
+		return result.Output, err
+	}
+	return t
 }
 
-func run(ctx context.Context, argv []string, timeout time.Duration, outputCap int) (string, error) {
+func run(ctx context.Context, argv []string, timeout time.Duration, outputCap int) (provider.Result, error) {
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -97,11 +108,12 @@ func run(ctx context.Context, argv []string, timeout time.Duration, outputCap in
 		s += "\n" + err.Error()
 	}
 	if parent.Err() != nil {
-		return s, parent.Err()
+		return provider.Result{Output: s, PreserveOutput: true}, parent.Err()
 	}
 	// Our timeout, not the user's Ctrl-C: tell the model so it retries smaller.
 	if ctx.Err() == context.DeadlineExceeded {
 		s += fmt.Sprintf("\n(kh: timed out after %v and was killed. Try a narrower command.)", timeout)
 	}
-	return s, nil // a failing command is information for the model, not a tool error
+	// Preserve diagnostics beyond the shell's explicitly marked capture cap.
+	return provider.Result{Output: s, PreserveOutput: err != nil || ctx.Err() != nil}, nil
 }

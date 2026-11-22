@@ -15,7 +15,6 @@ import (
 	"kh/internal/ecosystem"
 	"kh/internal/provider"
 	"kh/internal/session"
-	"kh/internal/tools"
 )
 
 // Runtime identity is independent of the private provider conversation. Only
@@ -346,31 +345,15 @@ func (e *ecosystemRuntime) refreshLimit(ctx context.Context) error {
 	return nil
 }
 
-func (e *ecosystemRuntime) decorateTools(ts []tools.Tool) []tools.Tool {
-	for i := range ts {
-		tool := ts[i]
-		ts[i].Run = nil
-		ts[i].RunResult = func(ctx context.Context, input json.RawMessage) (provider.Result, error) {
-			var result provider.Result
-			var err error
-			if tool.RunResult != nil {
-				result, err = tool.RunResult(ctx, input)
-			} else {
-				result.Output, err = tool.Run(ctx, input)
-			}
-			snapshot, snapshotErr := e.snapshot(ctx)
-			if snapshotErr != nil {
-				snapshot = "unavailable: " + snapshotErr.Error()
-			}
-			suffix := "\n\n[ecosystem snapshot] " + snapshot
-			if err != nil {
-				return result, fmt.Errorf("%w%s", err, suffix)
-			}
-			result.Output += suffix
-			return result, nil
-		}
+func (e *ecosystemRuntime) modelSnapshot(ctx context.Context, role string) (string, error) {
+	if err := e.reconcile(ctx); err != nil {
+		return "", err
 	}
-	return ts
+	stats, err := e.store.Stats(ctx, e.self.EcosystemID)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Ecosystem at latest message: role %s; %d/%d live. Newer agents results take precedence; use agents for current details.", role, stats.Live, stats.MaxAgents), nil
 }
 
 const managerDelegationPolicy = `Role duties follow your current role, including after set_role. Every manager (the root and promoted descendants) plans, allocates execution to workers, coordinates their work, assesses evidence, resolves conflicts and reports verified outcomes. Managers assign implementation and integration edits, routine test execution, builds, installation and restart execution to workers rather than doing that execution themselves. When existing workers finish, retain or reassign an available worker or spawn another scoped worker; having no active workers does not transfer execution to the manager. On promotion to manager, hand any existing coding or execution task to workers before continuing. Do not switch roles to bypass delegation, and do not become a worker while managing live descendants. Managers delegate substantial investigation and source/document exploration. Once delegated, do not independently repeat broad exploration; use concise worker conclusions and targeted follow-ups first. Managers may answer ordinary informational questions directly, do initial scoping, and make narrow reads for specific missing evidence, conflicts or verification. Workers execute their assigned scope and return conclusions, exact references, checks and uncertainty, not raw history or bulk source; they need not promote or delegate. At capacity, retain orchestration: wait, inspect or stop work and retry after capacity is available, never fall back to doing the execution yourself.`

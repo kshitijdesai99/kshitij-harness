@@ -33,7 +33,7 @@ The [CLI](../cmd/kh/main.go) selects configuration, opens stores, and assembles 
 
 ![Chat and memory flow: recall for the answer, selective learning in the background](../diagrams/memory-architecture.svg)
 
-[Memory overview SVG](../diagrams/memory-architecture.svg): recall supplies the answer path; selective learning saves useful knowledge in the background. See [knowledge storage](knowledge-store.md) for database details.
+[Memory overview SVG](../diagrams/memory-architecture.svg): recall supplies the answer path; opt-in learning saves useful knowledge in the background. See [knowledge storage](knowledge-store.md) for database details.
 
 The [execution loop](execution.md) runs tool batches concurrently and returns results in call order. Shared files require explicit dependency coordination. See [learning hooks](learning-hooks.md) for message timing and [native agents](native-agents.md) for delegation.
 

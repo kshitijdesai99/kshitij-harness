@@ -29,14 +29,16 @@ func (e *streamDisconnect) Unwrap() error { return e.err }
 
 func (c *Client) requestWithRetry(ctx context.Context, body []byte, access, account string, historyLen int) ([]provider.Call, error) {
 	var recoveryDeadline time.Time
-	stats := c.stats
+	// Roll back timing for unsuccessful replies, not usage that the provider
+	// actually reported for those attempts.
+	ttft := c.stats.TTFT
 	authRetried := false
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		c.input = c.input[:historyLen]
-		c.stats = stats
+		c.stats.TTFT = ttft
 		attemptCtx := ctx
 		stopDeadline := func() {}
 		if !recoveryDeadline.IsZero() {
@@ -57,6 +59,7 @@ func (c *Client) requestWithRetry(ctx context.Context, body []byte, access, acco
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("session_id", c.session)
+		c.attempts++
 		resp, err := http.DefaultClient.Do(req)
 		retry := err != nil
 		delay := retryEvery
@@ -111,12 +114,15 @@ func (c *Client) requestWithRetry(ctx context.Context, body []byte, access, acco
 		if ctx.Err() != nil {
 			attemptErr = ctx.Err()
 		}
+		if attemptErr == nil {
+			c.completed++
+		}
 		endErr := c.endAttempt(attemptErr)
 		if c.observeErr != nil {
 			return nil, endErr
 		}
 		if ctx.Err() != nil {
-			c.stats = stats
+			c.stats.TTFT = ttft
 			return nil, endErr
 		}
 		if err == nil {
@@ -126,7 +132,7 @@ func (c *Client) requestWithRetry(ctx context.Context, body []byte, access, acco
 			err = cause
 		}
 		c.input = c.input[:historyLen]
-		c.stats = stats
+		c.stats.TTFT = ttft
 		if expired {
 			if authRetried {
 				return nil, fmt.Errorf("%w; run `kh login codex` to sign in again", err)

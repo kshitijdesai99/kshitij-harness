@@ -37,15 +37,16 @@ func (c *Client) Compact(ctx context.Context) error {
 	if len(c.input) == 0 {
 		return fmt.Errorf("nothing to compact")
 	}
-	original, err := json.Marshal(c.input)
-	if err != nil {
-		return err
-	}
 	copy := *c
 	copy.observe, copy.observeErr = nil, nil // synthetic summary is not conversation evidence
 	copy.input = append([]map[string]any(nil), c.input...)
-	copy.tools, copy.image, copy.memory, copy.context = nil, "", "", ""
+	copy.tools, copy.image, copy.memory, copy.context, copy.runtimeContext = nil, "", "", "", ""
 	copy.toolChoice = "none"
+	// Compare against the context the provider sees, not the larger checkpoint.
+	original, err := json.Marshal(copy.wireInput())
+	if err != nil {
+		return err
+	}
 	// The backend needs a matching hosted-search declaration to accept prior
 	// web_search_call items. Retain only that schema, never operational tools;
 	// tool_choice=none still prohibits any new tool execution.

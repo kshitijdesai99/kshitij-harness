@@ -33,28 +33,30 @@ const (
 )
 
 type Client struct {
-	out              provider.Output
-	observe          func(provider.Event) error
-	observeErr       error
-	attemptID        string
-	model            string
-	effort           string
-	rules            string // always today's config, so rule changes reach old sessions
-	repoMap          string // frozen per session: it changes often and would miss the cache
-	memory           string // memory message for the next user message; saved with it, so it is sent once
-	context          string // non-user reference context for the next Step, including empty-user continuations
-	lastStepResponse string // completed terminal text only, never restored from history
-	image            string // data URL attached to the next user message; retained if the request fails
-	tools            []map[string]any
-	webAvailable     bool
-	webActive        *atomic.Bool     // shared pointer keeps Compact's private copy lock-free
-	toolChoice       string           // empty means auto; compaction uses none to prohibit new tools
-	input            []map[string]any // full history; the server stores nothing (store: false)
-	session          string
-	stats            provider.Stats
-	start            time.Time     // when the current turn's user message was sent
-	window           int           // context limit of c.model: 0 = not looked up, -1 = unknown
-	idleTimeout      time.Duration // bounds silent headers/streams, not total reasoning time
+	out                 provider.Output
+	observe             func(provider.Event) error
+	observeErr          error
+	attemptID           string
+	model               string
+	effort              string
+	rules               string // always today's config, so rule changes reach old sessions
+	repoMap             string // frozen per session: it changes often and would miss the cache
+	memory              string // memory message for the next user message; saved with it, so it is sent once
+	context             string // non-user reference context for the next Step, including empty-user continuations
+	runtimeContext      string // live host metadata, neither saved nor replayed
+	attempts, completed int    // transport attempts; not rolled back on retries
+	lastStepResponse    string // completed terminal text only, never restored from history
+	image               string // data URL attached to the next user message; retained if the request fails
+	tools               []map[string]any
+	webAvailable        bool
+	webActive           *atomic.Bool     // shared pointer keeps Compact's private copy lock-free
+	toolChoice          string           // empty means auto; compaction uses none to prohibit new tools
+	input               []map[string]any // full history; the server stores nothing (store: false)
+	session             string
+	stats               provider.Stats
+	start               time.Time     // when the current turn's user message was sent
+	window              int           // context limit of c.model: 0 = not looked up, -1 = unknown
+	idleTimeout         time.Duration // bounds silent headers/streams, not total reasoning time
 }
 
 func New(c config.Config, repoMap string, ts []tools.Tool, out provider.Output) *Client {
@@ -115,7 +117,11 @@ func (c *Client) Step(ctx context.Context, user string, results []provider.Resul
 			}
 			output = parts
 		}
-		c.input = append(c.input, map[string]any{"type": "function_call_output", "call_id": r.ID, "output": output})
+		item := map[string]any{"type": "function_call_output", "call_id": r.ID, "output": output}
+		if !r.IsError && !r.PreserveOutput && len(r.Images) == 0 && len(r.Output) > olderOutputBytes {
+			item[compactOutputKey] = true
+		}
+		c.input = append(c.input, item)
 	}
 	if c.context != "" {
 		c.input = append(c.input, map[string]any{"type": "message", "role": "developer",
@@ -224,6 +230,8 @@ func (c *Client) SetMemory(text string) { c.memory = text }
 // SetContext stages reference context without inventing a user message.
 func (c *Client) SetContext(text string) { c.context = text }
 
+func (c *Client) SetRuntimeContext(text string) { c.runtimeContext = text }
+
 func (c *Client) instructions() string {
 	if c.repoMap == "" {
 		return c.rules
@@ -250,7 +258,7 @@ func (c *Client) Use(model, effort string) (string, string) {
 }
 
 func (c *Client) Stats() provider.Stats {
-	if c.window == 0 { // look up once per model, even if it fails
+	if c.window == 0 && c.stats.UsageReports > 0 { // look up once per model, even if it fails
 		c.window = c.fetchWindow()
 		if c.window == 0 {
 			c.window = -1
@@ -258,7 +266,9 @@ func (c *Client) Stats() provider.Stats {
 	}
 	s := c.stats
 	s.Window = max(c.window, 0)
+	s.Attempts, s.Completed = c.attempts, c.completed
 	c.stats = provider.Stats{}
+	c.attempts, c.completed = 0, 0
 	return s
 }
 
@@ -316,15 +326,39 @@ func hostMemory(item map[string]any) bool {
 	return parts[0].Type == "input_text" && strings.HasPrefix(parts[0].Text, provider.MemoryHeader+"\n")
 }
 
-// Keep private metadata in history without leaking it to the API or mutating
-// maps shared with Compact's private history copy.
+const (
+	compactOutputKey = "kh_compact_output" // ordinary successful text, not errors, images or exact references
+	olderOutputBytes = 1024
+)
+
+// Project leaner history without mutating the checkpoint or archive. Keep
+// complete recent context for follow-ups, preserve ordering and call IDs, and
+// never infer that legacy results (which lack a trust marker) are safe to clip.
 func (c *Client) wireInput() []map[string]any {
 	input := append([]map[string]any(nil), c.input...)
-	for i, item := range input {
-		if _, ok := item[memoryOriginKey]; ok {
-			input[i] = maps.Clone(item)
-			delete(input[i], memoryOriginKey)
+	messages := 0
+	for i := len(input) - 1; i >= 0; i-- {
+		item := input[i]
+		if item["type"] == "message" && item["role"] == "user" && item[memoryOriginKey] != true {
+			messages++
 		}
+		_, memory := item[memoryOriginKey]
+		_, result := item[compactOutputKey]
+		if !memory && !result {
+			continue
+		}
+		input[i] = maps.Clone(item)
+		delete(input[i], memoryOriginKey)
+		delete(input[i], compactOutputKey)
+		if item[compactOutputKey] == true && messages >= 2 {
+			if text, ok := item["output"].(string); ok && item["type"] == "function_call_output" {
+				input[i]["output"] = provider.ClipToolOutput(text, olderOutputBytes)
+			}
+		}
+	}
+	if c.runtimeContext != "" {
+		input = append(input, map[string]any{"type": "message", "role": "developer",
+			"content": []map[string]any{{"type": "input_text", "text": c.runtimeContext}}})
 	}
 	return input
 }
@@ -354,7 +388,7 @@ func (c *Client) Load(b []byte) error {
 			delete(item, memoryOriginKey)
 		}
 	}
-	c.session, c.input = s.Session, s.Input
+	c.session, c.input, c.runtimeContext = s.Session, s.Input, ""
 	if s.Map != "" {
 		c.repoMap = s.Map
 	}

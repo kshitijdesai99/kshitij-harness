@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"kh/internal/pluginhooks"
+	"kh/internal/provider"
 	"kh/internal/tools"
 )
 
@@ -20,10 +21,18 @@ func pluginTools(h *pluginLifecycle, ts []tools.Tool, approval tools.Approver, p
 	for i, t := range out {
 		switch t.Name {
 		case "bash":
-			original := t.Run
-			out[i].Run = func(ctx context.Context, input json.RawMessage) (string, error) {
-				ctx = tools.WithBashEnvironment(ctx, h.runtime.Environment(h.input, ""))
-				return original(ctx, input)
+			withEnvironment := func(ctx context.Context) context.Context {
+				return tools.WithBashEnvironment(ctx, h.runtime.Environment(h.input, ""))
+			}
+			if t.Run != nil {
+				out[i].Run = func(ctx context.Context, input json.RawMessage) (string, error) {
+					return t.Run(withEnvironment(ctx), input)
+				}
+			}
+			if t.RunResult != nil {
+				out[i].RunResult = func(ctx context.Context, input json.RawMessage) (provider.Result, error) {
+					return t.RunResult(withEnvironment(ctx), input)
+				}
 			}
 		case "edit":
 			hasPreToolUse := false

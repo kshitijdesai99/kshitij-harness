@@ -36,8 +36,9 @@ var workspaceWrites sync.Mutex
 
 func workspaceTool() tools.Tool {
 	return tools.Tool{
-		Name:        "workspace",
-		Description: "Inspect target binding guidance, source counts and decision_path without writes or execution. Use detail=decisions for bounded decision text; project_capability searches/reads references. Prepare creates .agents at the workspace root. Record appends meaningful dated decisions with rationale, affected areas, verification and status; never secrets or logs. Inspect the existing convention before writing.",
+		Name:           "workspace",
+		PreserveOutput: true,
+		Description:    "Inspect target binding guidance, source counts and decision_path without writes or execution. Use detail=decisions for bounded decision text; project_capability searches/reads references. Prepare creates .agents at the workspace root. Record appends meaningful dated decisions with rationale, affected areas, verification and status; never secrets or logs. Inspect the existing convention before writing.",
 		Params: map[string]any{
 			"action":        map[string]any{"type": "string", "enum": []string{"inspect", "prepare", "record"}},
 			"directory":     map[string]any{"type": "string", "description": "Existing target directory; nested guidance applies here."},

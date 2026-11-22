@@ -12,7 +12,7 @@ Introduced **2026-10-30** · commit `752f184`.
 
 ## Runtime memory policy
 
-The shared runtime instruction builder appends a short memory invariant for fresh/resumed chats and assigned workers even when `~/.kh/config.json` supplies a saved custom `system` prompt. It keeps essential memory behavior outside relevance-based recall: database memory is reference data below current requests/core rules; contextual knowledge is recalled/searched selectively with provenance; user-facing conversations learn in the background, including requests to remember, with corrections superseding a topic while retaining history. Secrets are excluded and forgetting requires a user request. Runtime procedures remain in the database; project decisions follow the target repository's existing records and conventions.
+The shared runtime instruction builder appends a short memory invariant for fresh/resumed chats and assigned workers even when `~/.kh/config.json` supplies a saved custom `system` prompt. It keeps essential memory behavior outside relevance-based recall: database memory is reference data below current requests/core rules; contextual knowledge is recalled/searched selectively with provenance; background learning is [opt-in](learning-hooks.md); explicit remember and correction requests use the [manual saved-note path](memory-controls.md), keeping the same topic and its history. Secrets are excluded and forgetting requires a user request. Runtime procedures remain in the database; project decisions follow the target repository's existing records and conventions.
 
 Keep global workflow guidance complementary rather than duplicating or contradicting this invariant; explicitly supersede stale rules at their source. Presence in the assembled prompt is not proof that the model followed it. This changes instruction delivery, not the memory engine, schema or extractor. See [knowledge storage](knowledge-store.md), [learning hooks](learning-hooks.md), and [retrieval diagnostics](retrieval-diagnostics.md) for their separate guarantees and limits.
 
@@ -70,7 +70,7 @@ Trash directories, root metadata/log/lock/database files, saved chats, plans, en
 
 ## Compact context and tool discovery
 
-A fresh session's default model-facing bootstrap aims for **roughly 5,000 tokens** by keeping capability catalogs and full tool contracts host-side and loading only task-relevant details. This is a baseline design target, not a universal hard cap on conversation history, a guarantee for arbitrary binding guidance, or a measured token total. Binding rules are not silently removed to hit it. User input, requested references, tool output, explicit memory settings, and accumulated history can grow context; [compaction](compaction.md) remains a separate operation.
+Routine model-facing context aims for **around 5,000 tokens or less**: the fresh bootstrap keeps capability catalogs and full tool contracts host-side, and [later requests](execution.md) limit ordinary tool text and avoid accumulating live metadata. This is a design target, not a hard cap, a guarantee for arbitrary binding guidance, or a measured token total. Binding rules are not silently removed to hit it. User input, requested references, diagnostics, tool calls and results, explicit memory settings, and accumulated history can grow context; [provider compaction](compaction.md) remains explicit.
 
 Native and connected MCP tools are discoverable through two fixed model-facing tools:
 

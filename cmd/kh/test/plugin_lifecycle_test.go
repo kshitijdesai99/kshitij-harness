@@ -97,6 +97,9 @@ func TestPluginLifecycleCLI(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"action": action, key: value})
 		return &projectCLICall{Name: "tool_registry", Arguments: string(b)}
 	}
+	pluginCommand := func(marker string) string {
+		return fmt.Sprintf("test -z \"$CLAUDE_PLUGIN_ROOT\" && test \"$CLAUDE_PROJECT_DIR\" = %q && test -n \"$CLAUDE_SESSION_ID\" && test \"$CLAUDE_SESSION_ID\" = \"$CLAUDE_CODE_SESSION_ID\" && CLAUDE_PLUGIN_ROOT=%q /bin/sh -c 'test -f \"$CLAUDE_PLUGIN_ROOT/skills/archive/SKILL.md\" && printf %s'", cwd, plugin, marker)
+	}
 	proxy, requests := projectCLIProxyScript(t, home, func(step int) *projectCLICall {
 		switch step {
 		case 1:
@@ -112,12 +115,15 @@ func TestPluginLifecycleCLI(t *testing.T) {
 		case 6:
 			return registry("describe", "name", "bash")
 		case 7:
-			return invoke("bash", map[string]string{"command": fmt.Sprintf("test -z \"$CLAUDE_PLUGIN_ROOT\" && test \"$CLAUDE_PROJECT_DIR\" = %q && test -n \"$CLAUDE_SESSION_ID\" && test \"$CLAUDE_SESSION_ID\" = \"$CLAUDE_CODE_SESSION_ID\" && CLAUDE_PLUGIN_ROOT=%q /bin/sh -c 'test -f \"$CLAUDE_PLUGIN_ROOT/skills/archive/SKILL.md\" && printf EXPLICIT-PLUGIN-COMMAND'", cwd, plugin)})
+			return invoke("bash", map[string]string{"command": pluginCommand("REGISTRY-PLUGIN-COMMAND")})
 		case 8:
-			return registry("search", "query", "edit")
+			args, _ := json.Marshal(map[string]string{"command": pluginCommand("DIRECT-PLUGIN-COMMAND")})
+			return &projectCLICall{Name: "bash", Arguments: string(args)}
 		case 9:
-			return registry("describe", "name", "edit")
+			return registry("search", "query", "edit")
 		case 10:
+			return registry("describe", "name", "edit")
+		case 11:
 			return invoke("edit", map[string]string{"path": filepath.Join(cwd, "archive.txt"), "old": "", "new": "archived"})
 		}
 		return nil
@@ -126,7 +132,7 @@ func TestPluginLifecycleCLI(t *testing.T) {
 		t.Fatalf("turn: %s %v", out, err)
 	}
 	var turns []projectCLIRequest
-	for i := 0; i < 12; i++ {
+	for i := 0; i < 13; i++ {
 		select {
 		case request := <-requests:
 			turns = append(turns, request)
@@ -174,9 +180,19 @@ func TestPluginLifecycleCLI(t *testing.T) {
 	if !quoted {
 		t.Fatal("hook payload missing quoted provenance/framing")
 	}
-	last, _ := json.Marshal(turns[11].Input)
-	if !strings.Contains(string(last), "EXPLICIT-PLUGIN-COMMAND") || !strings.Contains(string(last), "Plugin PreToolUse context") {
-		t.Fatalf("explicit approved tools did not complete: %s", last)
+	results := make(map[string]any)
+	for _, item := range turns[12].Input {
+		if id, ok := item["call_id"].(string); ok && item["type"] == "function_call_output" {
+			results[id] = item["output"]
+		}
+	}
+	for id, want := range map[string]string{"cli-call-7": "REGISTRY-PLUGIN-COMMAND", "cli-call-8": "DIRECT-PLUGIN-COMMAND"} {
+		if got := results[id]; got != want {
+			t.Errorf("bash result %s = %q, want %q (check plugin environment)", id, got, want)
+		}
+	}
+	if out, _ := results["cli-call-11"].(string); !strings.Contains(out, "Plugin PreToolUse context") {
+		t.Fatalf("native edit did not return hook context: %s", out)
 	}
 	if b, err := os.ReadFile(filepath.Join(cwd, "archive.txt")); err != nil || string(b) != "archived" {
 		t.Fatalf("archive=%s %v", b, err)

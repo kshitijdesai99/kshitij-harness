@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1400" height="860" viewBox="0 0 1400 860" role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif">
   <title id="title">How kh uses memory</title>
-  <desc id="description">The answer path goes from a submitted message through memory recall to the model and tools, then an answer. Eligible messages and successful responses feed selective background learning, which saves versioned notes and procedures in shared SQLite memory. The database supplies recall for future questions. Learning never blocks the answer. Workers retrieve only, and loading procedures never executes scripts.</desc>
+  <desc id="description">The answer path goes from a submitted message through memory recall to the model and tools, then an answer. When opted in, eligible messages and successful responses feed selective background learning, which saves versioned notes and procedures in shared SQLite memory. The database supplies recall for future questions. Learning never blocks the answer. Workers retrieve only, and loading procedures never executes scripts.</desc>
   <rect width="1400" height="860" fill="#f8fafc"/>
   <text x="60" y="58" font-size="32" font-weight="700" fill="#0f172a">How kh uses memory</text>
   <text x="60" y="92" font-size="19" fill="#475569">Two paths share one database. Your answer does not wait for learning.</text>
@@ -39,7 +39,7 @@
   <text x="488" y="339" font-size="18" fill="#7c3aed">Queue eligible work — do not wait for a save</text>
 
   <!-- The background lane saves useful knowledge to the shared database. -->
-  <text x="470" y="540" font-size="18" font-weight="700" fill="#7c3aed">2 · LEARN IN THE BACKGROUND</text>
+  <text x="470" y="540" font-size="18" font-weight="700" fill="#7c3aed">2 · OPTIONAL BACKGROUND LEARNING</text>
   <line x1="360" y1="640" x2="458" y2="640" stroke="#8b5cf6" stroke-width="3"/>
   <polygon points="470,640 457,633 457,647" fill="#8b5cf6"/>
   <line x1="800" y1="640" x2="898" y2="640" stroke="#8b5cf6" stroke-width="3"/>

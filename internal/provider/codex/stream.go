@@ -69,7 +69,7 @@ func (c *Client) readStream(r io.Reader) (returned []provider.Call, err error) {
 			Error    streamError    `json:"error"`
 			Response struct {
 				Error streamError `json:"error"`
-				Usage struct {
+				Usage *struct {
 					In      int `json:"input_tokens"`
 					Out     int `json:"output_tokens"`
 					Details struct {
@@ -83,6 +83,19 @@ func (c *Client) readStream(r io.Reader) (returned []provider.Call, err error) {
 		}
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
 			return nil, fmt.Errorf("codex: invalid stream event: %w", err)
+		}
+		// Terminal events can report usage even if the model did not finish.
+		// Each of these events returns below, so an attempt contributes at most once.
+		switch ev.Type {
+		case "response.completed", "response.incomplete", "response.failed":
+			if u := ev.Response.Usage; u != nil {
+				c.stats.UsageReports++
+				c.stats.In += u.In
+				c.stats.Cached += u.Details.Cached
+				c.stats.Out += u.Out
+				c.stats.Think += u.OutDetails.Think
+				c.stats.Context = u.In + u.Out
+			}
 		}
 		switch ev.Type {
 		case "response.output_item.added":
@@ -148,6 +161,7 @@ func (c *Client) readStream(r io.Reader) (returned []provider.Call, err error) {
 			delete(ev.Item, "id")
 			// Provider/model output can never confer host-injected memory origin.
 			delete(ev.Item, memoryOriginKey)
+			delete(ev.Item, compactOutputKey)
 			c.input = append(c.input, ev.Item)
 			if ev.Item["type"] == "web_search_call" {
 				action, _ := ev.Item["action"].(map[string]any)
@@ -176,12 +190,6 @@ func (c *Client) readStream(r io.Reader) (returned []provider.Call, err error) {
 				return nil, err
 			}
 			completed = true
-			u := ev.Response.Usage
-			c.stats.In += u.In
-			c.stats.Cached += u.Details.Cached
-			c.stats.Out += u.Out
-			c.stats.Think += u.OutDetails.Think
-			c.stats.Context = u.In + u.Out
 			return calls, nil
 		case "response.failed", "error":
 			detail := ev.Error.detail()

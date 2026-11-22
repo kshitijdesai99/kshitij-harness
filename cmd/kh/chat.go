@@ -112,7 +112,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 					return err
 				}
 			}
-			ecosystemSnapshot, err = currentEcosystem.snapshot(ctx)
+			ecosystemSnapshot, err = currentEcosystem.modelSnapshot(ctx, string(self.Role))
 			if err != nil {
 				return err
 			}
@@ -218,13 +218,14 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			}
 			return errors.Join(errs...)
 		}, ExpandMessage: func(message string) string {
-			message = c.project.Expand(message)
-			if ecosystemSnapshot != "" {
-				message += "\n\n[ecosystem snapshot] " + ecosystemSnapshot
+			if setter, ok := c.model.(provider.RuntimeContextSetter); ok {
+				setter.SetRuntimeContext(ecosystemSnapshot)
 			}
-			return message
+			return c.project.Expand(message)
 		},
-		Observe: func(calls []provider.Call, results []provider.Result) {
+	}
+	if c.learn != nil {
+		runner.Observe = func(calls []provider.Call, results []provider.Result) {
 			for i := range min(len(calls), len(results)) {
 				call := calls[i]
 				if c.logicalCall != nil {
@@ -237,7 +238,8 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 				steps = append(steps, learn.Step{Name: call.Name, Input: string(call.Input),
 					Output: results[i].Output, Failed: learn.Failed(results[i].IsError, results[i].Output)})
 			}
-		}}
+		}
+	}
 	if c.ui.Activity != nil {
 		runner.Activity = c.ui.Activity.Set
 	}
@@ -270,9 +272,8 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 		}
 	}
 	c.showMemory()
-	if s := c.model.Stats(); s.In > 0 {
-		c.ui.Statistics(fmt.Sprintf("(ttft %s, total %s, %s in, %s cached %d%%, %s out, %s thinking, %s)",
-			secs(s.TTFT), secs(time.Since(start)), k(s.In), k(s.Cached), s.Cached*100/s.In, k(s.Out), k(s.Think), contextUsed(s)))
+	if s := c.model.Stats(); s.Attempts > 0 {
+		c.ui.Statistics(turnStatistics(s, time.Since(start), c.learn != nil))
 	}
 	if c.ui.Activity != nil {
 		c.ui.Activity.Set("saving session")
@@ -300,7 +301,7 @@ func hookModel(cfg config.Config) learn.Model {
 	return func(system string, out provider.Output) (provider.Provider, error) {
 		c := cfg
 		c.System, c.WebSearch, c.Effort = system, false, "low"
-		if cfg.MemoryModel != "" {
+		if cfg.MemoryModel != "" && cfg.MemoryModel != "off" {
 			c.Model = cfg.MemoryModel
 		}
 		return backend.New(c, "", nil, out)
@@ -390,11 +391,28 @@ func k(n int) string {
 	return fmt.Sprintf("%.1fk", float64(n)/1000)
 }
 
+func turnStatistics(s provider.Stats, elapsed time.Duration, background bool) string {
+	learning := "background learning off"
+	if background {
+		learning = "background learning separate"
+	}
+	usage := "usage not reported"
+	if s.UsageReports > 0 {
+		usage = fmt.Sprintf("%s fresh + %s cached input, %s output (%s thinking), %s", k(max(0, s.In-s.Cached)),
+			k(s.Cached), k(s.Out), k(s.Think), contextUsed(s))
+		if s.UsageReports < s.Attempts {
+			usage += fmt.Sprintf("; usage reported for %d/%d calls", s.UsageReports, s.Attempts)
+		}
+	}
+	return fmt.Sprintf("(foreground model calls: %d (%d completed, %d not completed); ttft %s, total %s; %s; %s; quota not reported)",
+		s.Attempts, s.Completed, s.Attempts-s.Completed, secs(s.TTFT), secs(elapsed), usage, learning)
+}
+
 func contextUsed(s provider.Stats) string {
 	if s.Window == 0 {
-		return "context " + k(s.Context)
+		return "latest reported context " + k(s.Context)
 	}
-	return fmt.Sprintf("context %s/%s %d%%", k(s.Context), k(s.Window), s.Context*100/s.Window)
+	return fmt.Sprintf("latest reported context %s/%s %d%%", k(s.Context), k(s.Window), s.Context*100/s.Window)
 }
 
 // memoryContext keeps recent evidence bounded without cutting a UTF-8 rune.

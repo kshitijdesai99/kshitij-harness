@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -81,7 +82,7 @@ func (r Runner) Run(ctx context.Context, task string) error {
 		// calls. Step's contract retains supplied results even when cancelled.
 		flush, cancel := context.WithCancel(ctx)
 		cancel()
-		_, _ = p.Step(flush, "", results)
+		_, _ = p.Step(flush, "", compactResults(results))
 	}()
 	for {
 		if user != "" && continuationCancel != nil {
@@ -166,6 +167,7 @@ func (r Runner) Run(ctx context.Context, task string) error {
 				return err
 			}
 		}
+		results = compactResults(results)
 		var held []string
 		if r.Held != nil {
 			held = r.Held()
@@ -286,11 +288,42 @@ func runAll(ctx context.Context, ts []tools.Tool, calls []provider.Call) []provi
 				if result.IsError {
 					result.Images = nil
 				}
+				result.PreserveOutput = result.PreserveOutput || t.PreserveOutput
 				result.ID = c.ID
 				out[i] = result
 			}
 		}()
 	}
 	wg.Wait()
+	return out
+}
+
+const batchOutputBytes = 8 << 10
+
+// Give short results their full text first, dividing the remaining budget
+// evenly over the rest. Preserve result order and keep all diagnostics, exact
+// references and images. For very wide batches even the clipping notices alone
+// can exceed the budget; call/result pairing must always win over elision.
+func compactResults(results []provider.Result) []provider.Result {
+	var indices []int
+	total := 0
+	for i, r := range results {
+		if !r.IsError && !r.PreserveOutput {
+			total += len(r.Output)
+			indices = append(indices, i)
+		}
+	}
+	if total <= batchOutputBytes {
+		return results
+	}
+	out := append([]provider.Result(nil), results...)
+	sort.Slice(indices, func(i, j int) bool { return len(results[indices[i]].Output) < len(results[indices[j]].Output) })
+	remaining := batchOutputBytes
+	for i, idx := range indices {
+		if share := max(0, remaining/(len(indices)-i)); len(out[idx].Output) > share {
+			out[idx].Output = provider.ClipToolOutput(out[idx].Output, share)
+		}
+		remaining -= len(out[idx].Output)
+	}
 	return out
 }
