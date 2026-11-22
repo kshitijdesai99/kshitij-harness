@@ -12,10 +12,9 @@ import (
 
 func TestCodexTurnUsageCountsRetryAndLatestReportedContext(t *testing.T) {
 	p := mockCodex(t, "")
-	requests, catalog := 0, 0
+	requests := 0
 	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodGet {
-			catalog++
 			return retryResponse(200, `{"models":[]}`), nil
 		}
 		requests++
@@ -44,11 +43,11 @@ func TestCodexTurnUsageCountsRetryAndLatestReportedContext(t *testing.T) {
 		}
 	}
 	got := p.Stats()
-	if got.Attempts != 5 || got.Completed != 3 || got.UsageReports != 3 || got.In != 54 || got.Cached != 26 || got.Out != 22 || got.Think != 7 || got.Context != 33 || catalog != 1 {
-		t.Fatalf("unexpected turn metrics: %+v (catalog requests %d)", got, catalog)
+	if got.Attempts != 5 || got.Completed != 3 || got.UsageReports != 3 || got.In != 54 || got.Cached != 26 || got.Out != 22 || got.Think != 7 || got.Context != 33 {
+		t.Fatalf("unexpected turn metrics: %+v", got)
 	}
-	if got := p.Stats(); got != (provider.Stats{}) || catalog != 1 {
-		t.Fatalf("metrics not consumed: %+v (catalog requests %d)", got, catalog)
+	if got := p.Stats(); got != (provider.Stats{}) {
+		t.Fatalf("metrics not consumed: %+v", got)
 	}
 }
 

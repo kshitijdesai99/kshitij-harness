@@ -326,6 +326,9 @@ func renderResult(raw json.RawMessage) (provider.Result, error) {
 		}
 		if block.Type == "text" {
 			parts = append(parts, block.Text)
+			if !value.IsError && len(value.Content) == 1 && mirrorsStructuredContent(block.Text, value.StructuredContent) {
+				value.StructuredContent = nil // retain the original text, not the duplicate JSON
+			}
 		} else {
 			parts = append(parts, string(content))
 		}
@@ -338,6 +341,31 @@ func renderResult(raw json.RawMessage) (provider.Result, error) {
 		out = strings.ToValidUTF8(out[:maxOutput], "") + "\n...[MCP output truncated]"
 	}
 	return provider.Result{Output: out, IsError: value.IsError}, nil
+}
+
+// MCP servers may return serialized structured content as a compatibility text
+// block. Compare JSON spelling modulo whitespace, not re-decoded values: numbers,
+// key order, duplicate keys and string contents must not be conflated.
+func mirrorsStructuredContent(text string, structured json.RawMessage) bool {
+	if len(text) > maxOutput || len(structured) > maxOutput {
+		return false // bound duplicate detection by the rendering limit
+	}
+	text = strings.Trim(text, " \t\r\n")
+	if len(text) == 0 || text[0] != '{' || len(structured) == 0 || structured[0] != '{' {
+		return false
+	}
+	if text == string(structured) {
+		return true
+	}
+	var compactText bytes.Buffer
+	if json.Compact(&compactText, []byte(text)) != nil {
+		return false
+	}
+	if bytes.Equal(compactText.Bytes(), structured) {
+		return true
+	}
+	var compactStructured bytes.Buffer
+	return json.Compact(&compactStructured, structured) == nil && bytes.Equal(compactText.Bytes(), compactStructured.Bytes())
 }
 
 func expand(s Server) (Server, error) {

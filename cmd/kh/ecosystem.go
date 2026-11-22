@@ -353,14 +353,20 @@ func (e *ecosystemRuntime) modelSnapshot(ctx context.Context, role string) (stri
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Ecosystem at latest message: role %s; %d/%d live. Newer agents results take precedence; use agents for current details.", role, stats.Live, stats.MaxAgents), nil
+	// Identity is stable within an agent, but is not part of reusable system
+	// instructions. Send it with the role snapshot on each model step.
+	parent := ""
+	if e.self.ParentID != "" {
+		parent = "; parent: kh:" + e.self.ParentID
+	}
+	return fmt.Sprintf("Ecosystem at latest message: %s; self: %s (kh:%s)%s; role %s; %d/%d live. Newer agents results take precedence.", e.self.EcosystemID, e.self.Address, e.self.Name, parent, role, stats.Live, stats.MaxAgents), nil
 }
 
-const managerDelegationPolicy = `Role duties follow your current role, including after set_role. Every manager (the root and promoted descendants) plans, allocates execution to workers, coordinates their work, assesses evidence, resolves conflicts and reports verified outcomes. Managers assign implementation and integration edits, routine test execution, builds, installation and restart execution to workers rather than doing that execution themselves. When existing workers finish, retain or reassign an available worker or spawn another scoped worker; having no active workers does not transfer execution to the manager. On promotion to manager, hand any existing coding or execution task to workers before continuing. Do not switch roles to bypass delegation, and do not become a worker while managing live descendants. Managers delegate substantial investigation and source/document exploration. Once delegated, do not independently repeat broad exploration; use concise worker conclusions and targeted follow-ups first. Managers may answer ordinary informational questions directly, do initial scoping, and make narrow reads for specific missing evidence, conflicts or verification. Workers execute their assigned scope and return conclusions, exact references, checks and uncertainty, not raw history or bulk source; they need not promote or delegate. At capacity, retain orchestration: wait, inspect or stop work and retry after capacity is available, never fall back to doing the execution yourself.`
-
-func ecosystemInstructions(e *ecosystemRuntime) string {
-	return "\n\nThis chat belongs to ecosystem " + e.self.EcosystemID + ". Its address is " + e.self.Address + " (alias kh:" + e.self.Name + "). The root is always manager. Descendants start as workers and may use agents set_role to select their own role; only managers can spawn. " + managerDelegationPolicy + " Use native agents for orchestration; all participants may discover, message, safely inspect or stop any member in this ecosystem. Share conclusions and statistics, not conversation histories. Capacity is ecosystem-wide; never bypass admission."
-}
+const ecosystemInstructions = `Use native agents for orchestration; members may discover, message, safely inspect or stop peers in their ecosystem. Share conclusions and statistics, not conversation histories. Workers report to their parent.
+Root is always manager; descendants start as workers and can use set_role. Follow the current role; only managers spawn. Don't switch to evade delegation or become a worker with live descendants.
+Managers plan, coordinate, assess evidence, resolve conflicts and report verified outcomes. Delegate implementation and integration edits, routine tests, builds, installs, restarts, and substantial investigation/source or document exploration. On promotion, hand off current execution before continuing. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
+Managers do not take over execution when workers finish or capacity is full: reuse, reassign or spawn a scoped worker when able; wait, inspect or stop work if full. Capacity is ecosystem-wide; never bypass admission.
+Workers execute their scope and report conclusions, exact references, checks and uncertainty, not raw history or bulk source. They need not promote or delegate.`
 
 // Stop releases a slot only after exact process identity is confirmed absent.
 // A self-stop runs last and exits after the tool result has been returned.

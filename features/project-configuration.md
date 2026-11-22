@@ -72,6 +72,8 @@ Trash directories, root metadata/log/lock/database files, saved chats, plans, en
 
 Routine model-facing context aims for **around 5,000 tokens or less**: the fresh bootstrap keeps capability catalogs and full tool contracts host-side, and [later requests](execution.md) limit ordinary tool text and avoid accumulating live metadata. This is a design target, not a hard cap, a guarantee for arbitrary binding guidance, or a measured token total. Binding rules are not silently removed to hit it. User input, requested references, diagnostics, tool calls and results, explicit memory settings, and accumulated history can grow context; [provider compaction](compaction.md) remains explicit.
 
+Built-in prompt wording is kept short without rewriting a configured `system` prompt or binding workspace guidance. The ecosystem ID, self address and alias, and parent address (for descendants) travel with the request-only status, including during tool continuations and after resume, rather than in the static instructions or saved model history. This lets requests with matching model, instructions/map, and effective tool schemas use the same prompt cache key across agents; it does not guarantee a provider cache hit.
+
 Native and connected MCP tools are discoverable through two fixed model-facing tools:
 
 | Tool | Input | Result or effect |
@@ -158,6 +160,8 @@ Declare `mcpServers` in `mcp.json`, `.mcp.json`, `settings.json`, or `settings.l
 
 MCP servers expose real tools and advertised resources/prompts over stdio or Streamable HTTP. Connecting requires startup trust; individual calls, including content reads, require tool approval when [auto approval](write-approvals.md) is off. Auto mode can approve both steps automatically.
 
+A successful tool result may include structured JSON and a text copy for compatibility. When the result has only one text block and both copies fit within the MCP output limit individually, kh keeps the original text and omits the structured copy only if the JSON objects match byte-for-byte apart from whitespace outside strings. Distinct content, multiple blocks, and tool error results retain their existing rendering. This does not change tool approval or call logging.
+
 With auto enabled, startup replaces per-server trust action lines and the loaded-tool notice with one concise status summary, such as `(MCP: 2 connected, 1 failed)`. It counts server startup results, not tools: resource-only and zero-tool servers can be connected. Failed and not-connected counts appear when nonzero; no summary is printed when no servers are configured. This is a startup snapshot, not a live-health or product-authentication check; use `/connector` for details. Connection errors and OAuth diagnostics remain visible. With auto off, each server still asks for startup trust; per-call action logging/approval and explicit OAuth browser consent are unchanged.
 
 Resource and prompt content is lazy: startup does not fetch their lists or bodies. For a server named `docs`, kh registers these operations only when the server advertises the relevant capability; discover and describe them through `tool_registry`, then call them through `tool_invoke`:
@@ -217,6 +221,7 @@ This is a supported subset of filesystem configuration and local plugin content,
 | 2026-11-07 | Added explicitly enabled and separately trusted plugin command hooks and private root-user/completed-assistant projection; the initial Cogit-only continuation adaptation was superseded by the generic flow below. | Working tree (uncommitted) |
 | 2026-11-07 | Preserved external Claude authentication by publishing projections in a kh-only namespace under the actual Claude config; retained legacy projection history on reopen. | Working tree (uncommitted) |
 | 2026-11-07 | Removed plugin-identity-dependent continuation/root selection; hook output now uses JSON-quoted provenance and generic on-demand skill discovery with explicit approved tools. | Working tree (uncommitted) |
+| 2026-11-22 | Shortened the built-in prompts and moved agent identity out of static instructions to let equivalent sessions share a prompt cache key. | Working tree (uncommitted) |
 
 ## Inspect
 
@@ -266,3 +271,19 @@ The original isolated `CLAUDE_CONFIG_DIR` path/environment decision is supersede
 - Rationale: Essential memory behavior must not depend on relevant note retrieval or disappear behind a saved custom system prompt. Move the policy to the shared runtime instruction builder, remove its default-only duplicate, and keep global workflow guidance complementary by superseding stale rules at their source. This is instruction delivery, not a retrieval-engine, schema or extractor rewrite.
 - Affected: cmd/kh/worker.go runtimeInstructions, internal/config defaults; runtime memory policy above and custom-system lifecycle/worker tests.
 - Verification / outstanding: Configuration tests and focused fresh/resume/post-compaction, bootstrap, manager-policy and cold/warm worker tests passed (worker evidence checked). Tests verify assembled instruction delivery, not model compliance or successful learning. CLI privacy/hybrid integration tests and git diff --check passed. Already-running chats retain their current build; follow startup-rebuild.md for restart.
+
+
+## 2026-11-22 — Omit only redundant MCP compatibility copies
+
+- Status: implemented
+- Rationale: Some MCP servers send the same JSON object in structuredContent and a backward-compatible text block. Deduplicate successful single-block results only when the two objects have identical spelling except for whitespace outside strings, retaining the original text. Bound comparison work by the rendering limit, and preserve errors and non-mirrors instead of using lossy decode/re-encode equivalence.
+- Affected: [MCP result rendering](../internal/mcp/mcp.go) and [stdio regression coverage](../internal/mcp/test/stdio_test.go); transport, approvals and call logging unchanged.
+- Verification / outstanding: Baseline fixture rendered 10,287 bytes; the changed renderer returned 5,143 bytes, retaining the complete text. MCP, tools and runner suites passed, as did the mirror regression under the race detector. Live provider token usage and latency were not measured.
+
+
+## 2026-11-22 — Keep per-agent identity out of static provider instructions
+
+- Status: implemented
+- Rationale: Shorten built-in prompt prose without changing custom system text or binding rules. Send identity with the existing ephemeral status on each model step so equivalent sessions share a cache key without relying on chat history for agent addresses.
+- Affected: Root and delegated worker runtime prompts, default system prompt, and the compact context guide.
+- Verification / outstanding: Offline CLI fixture vs d6d4139: fresh instructions 4857→3472 bytes, fresh request projection 6428→5103 bytes, tool JSON 1148 bytes unchanged. Fresh/resume, promotion, hosted web activation and memory-policy regressions passed. Provider cache hit rate, token accounting and timing were not measured.

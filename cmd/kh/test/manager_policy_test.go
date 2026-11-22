@@ -22,7 +22,10 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 		}
 		return nil
 	})
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"system":"CUSTOM-SYSTEM","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	const customSystem = "CUSTOM-SYSTEM\n\nKeep my original instructions."
+	const workspaceRules = "# Binding guidance\n\nKeep all fixture whitespace and rules intact."
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"system":"CUSTOM-SYSTEM\n\nKeep my original instructions.","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	projectCLIWrite(t, "AGENTS.md", workspaceRules+"\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	run := func(env []string, args ...string) {
@@ -38,20 +41,22 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 		t.Helper()
 		select {
 		case request := <-requests:
+			if !strings.HasPrefix(request.Instructions, customSystem+"\n\n") {
+				t.Errorf("%s: configured system text changed", label)
+			}
 			for _, want := range []string{
-				"CUSTOM-SYSTEM", "Role duties follow your current role, including after set_role",
-				"Every manager (the root and promoted descendants)",
-				"implementation and integration edits, routine test execution, builds, installation and restart execution to workers",
-				"having no active workers does not transfer execution to the manager",
-				"On promotion to manager, hand any existing coding or execution task to workers before continuing",
-				"Do not switch roles to bypass delegation", "do not become a worker while managing live descendants",
-				"Managers delegate substantial investigation and source/document exploration",
-				"Once delegated, do not independently repeat broad exploration",
-				"use concise worker conclusions and targeted follow-ups first",
-				"Managers may answer ordinary informational questions directly", "do initial scoping",
-				"narrow reads for specific missing evidence, conflicts or verification",
-				"Workers execute their assigned scope and return conclusions, exact references, checks and uncertainty, not raw history or bulk source; they need not promote or delegate",
-				"At capacity, retain orchestration", "never fall back to doing the execution yourself",
+				workspaceRules, "Root is always manager; descendants start as workers",
+				"use set_role. Follow the current role; only managers spawn",
+				"Don't switch to evade delegation or become a worker with live descendants",
+				"Delegate implementation and integration edits, routine tests, builds, installs, restarts, and substantial investigation/source or document exploration",
+				"On promotion, hand off current execution before continuing",
+				"Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first",
+				"Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed",
+				"Managers do not take over execution when workers finish or capacity is full",
+				"reuse, reassign or spawn a scoped worker when able; wait, inspect or stop work if full",
+				"Capacity is ecosystem-wide; never bypass admission",
+				"Workers execute their scope and report conclusions, exact references, checks and uncertainty, not raw history or bulk source. They need not promote or delegate.",
+				"Workers report to their parent",
 			} {
 				if !strings.Contains(request.Instructions, want) {
 					t.Errorf("%s instructions missing %q", label, want)
@@ -64,8 +69,32 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 			return projectCLIRequest{}
 		}
 	}
+	checkSnapshot := func(request projectCLIRequest, agent ecosystem.Agent, role string) {
+		t.Helper()
+		want := "Ecosystem at latest message: " + agent.EcosystemID + "; self: " + agent.Address + " (kh:" + agent.Name + ")"
+		if agent.ParentID != "" {
+			want += "; parent: kh:" + agent.ParentID
+		}
+		want += "; role " + role + "; "
+		wire, err := json.Marshal(request.Input)
+		if err != nil || len(request.Input) == 0 {
+			t.Fatalf("missing request input: %v", err)
+		}
+		last := request.Input[len(request.Input)-1]
+		payload, err := json.Marshal(last["content"])
+		if err != nil || last["role"] != "developer" || !strings.Contains(string(payload), want) || strings.Count(string(wire), "Ecosystem at latest message:") != 1 || strings.Contains(request.Instructions, agent.ID) {
+			t.Fatalf("wanted one transient developer snapshot with %q, got %s; err=%v", want, wire, err)
+		}
+	}
 	run(nil, "-p", "complete root task")
-	checkPolicy("fresh root")
+	fresh := checkPolicy("fresh root")
+	store, err := ecosystem.Open(ecosystem.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	original := onlyEcosystemRoot(t, store)
+	checkSnapshot(fresh, original, "manager")
 	// Loading the actual saved root history must preserve current runtime policy.
 	savedID, err := session.Latest()
 	if err != nil {
@@ -73,16 +102,16 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 	}
 	run(nil, "-s", savedID, "-p", "complete resumed task")
 	resumed := checkPolicy("resumed root")
+	checkSnapshot(resumed, original, "manager")
+	checkpoint, err := session.Load(savedID)
+	if err != nil || strings.Contains(string(checkpoint), original.ID) || strings.Contains(string(checkpoint), "Ecosystem at latest message:") {
+		t.Fatalf("checkpoint unreadable or contained live ecosystem metadata: %v", err)
+	}
 	history, _ := json.Marshal(resumed.Input)
 	if !strings.Contains(string(history), "complete root task") {
 		t.Fatalf("resumed provider history missing original root task: %s", history)
 	}
 
-	store, err := ecosystem.Open(ecosystem.Path())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
 	process, err := ecosystem.CurrentProcess()
 	if err != nil {
 		t.Fatal(err)
@@ -100,10 +129,16 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 	}
 	run([]string{"KH_ECOSYSTEM_ID=" + root.EcosystemID, "KH_ECOSYSTEM_AGENT_ID=" + reservation.Agent.ID, "KH_ECOSYSTEM_TOKEN=" + reservation.Token, "KH_PARENT=" + root.Address}, "-p", "complete worker task")
 	spawned := checkPolicy("spawned worker")
-	if !strings.Contains(spawned.Instructions, "parent: "+root.Address) || !strings.Contains(spawned.Instructions, "Discover the agents operation") {
-		t.Error("compact provider lost child coordination identity")
-	}
+	checkSnapshot(spawned, reservation.Agent, "worker")
 	promoted := checkPolicy("promoted manager")
+	// The snapshot is from message receipt; the promotion tool result below
+	// carries the newer role on this same-message continuation.
+	checkSnapshot(promoted, reservation.Agent, "worker")
+	for _, request := range []projectCLIRequest{resumed, spawned, promoted} {
+		if fresh.PromptCacheKey == "" || request.PromptCacheKey != fresh.PromptCacheKey || request.Instructions != fresh.Instructions {
+			t.Fatal("equivalent sessions/steps must share static instructions and cache key")
+		}
+	}
 	encoded, _ := json.Marshal(promoted.Input)
 	for _, want := range []string{`\"role\":\"manager\"`, "Manager role: hand any existing coding or execution task to workers before continuing", "routine tests, builds, installation and restart execution", "no workers are active or capacity is full", "Delegate substantial investigation and source/document exploration", "Once delegated, do not independently repeat broad exploration", "use concise worker conclusions and targeted follow-ups first", "Initial scoping and narrow reads for specific missing evidence, conflicts or verification remain allowed", "Workers return conclusions, exact references, checks and uncertainty, not raw history or bulk source"} {
 		if !strings.Contains(string(encoded), want) {

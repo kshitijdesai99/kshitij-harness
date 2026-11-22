@@ -317,7 +317,7 @@ func main() {
 	exposed := registry.Tools()
 	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
 	chatConfig := cfg
-	chatConfig.System += runtimeInstructions(eco, project, cwd, cfg.WebSearch)
+	chatConfig.System += runtimeInstructions(project, cwd, cfg.WebSearch)
 	repoMap := repomap.Build(".", cfg.MapCap)
 	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, repoMap, exposed, len(ts))
 	bootstrap.resumed = resuming

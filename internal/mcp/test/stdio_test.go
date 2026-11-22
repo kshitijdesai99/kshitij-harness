@@ -112,6 +112,13 @@ func TestMCPProcess(t *testing.T) {
 					cwd, _ := os.Getwd()
 					result["content"] = []any{map[string]any{"type": "text", "text": fmt.Sprintf("%d|%s|%s", os.Getpid(), cwd, os.Getenv("KH_MCP_VALUE"))}}
 				}
+				if fixture, ok := strings.CutPrefix(value, "result:"); ok {
+					// Write the fixture verbatim so formatting in structuredContent survives.
+					writes.Lock()
+					fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":%s}`+"\n", id, fixture)
+					writes.Unlock()
+					return
+				}
 				switch value {
 				case "wait":
 					return
@@ -297,6 +304,51 @@ func TestStdioToolResultsAndBounds(t *testing.T) {
 	}
 	if _, err := invoke(t, ts[0], "oversize"); err == nil {
 		t.Fatal("oversized stdio response accepted")
+	}
+}
+
+func TestStdioStructuredResultMirror(t *testing.T) {
+	ts := stdioTools(t, context.Background(), childServer(t))
+	text := func(s string) map[string]string { return map[string]string{"type": "text", "text": s} }
+	large := `{"answer":"` + strings.Repeat("fixture log entry; ", 270) + `"}`
+	structured := `{"answer":42}`
+	formatted := " {\n  \"answer\": 42\n}\n"
+	resource := `{"type":"resource_link","uri":"test://details","name":"details"}`
+	tests := []struct {
+		name, structured, want string
+		content                []any
+		isError                bool
+	}{
+		{name: "large exact mirror", structured: large, content: []any{text(large)}, want: large},
+		{name: "whitespace only", structured: structured, content: []any{text(formatted)}, want: formatted},
+		{name: "both formatted", structured: `{ "answer" : 42 }`, content: []any{text(formatted)}, want: formatted},
+		{name: "different number", structured: `{"n":9007199254740993}`, content: []any{text(`{"n":9007199254740992}`)}, want: `{"n":9007199254740992}` + "\n" + `{"n":9007199254740993}`},
+		{name: "string whitespace", structured: `{"a":"a b"}`, content: []any{text(`{"a":"ab"}`)}, want: `{"a":"ab"}` + "\n" + `{"a":"a b"}`},
+		{name: "prose", structured: structured, content: []any{text("Answer: " + structured)}, want: "Answer: " + structured + "\n" + structured},
+		{name: "multiple blocks", structured: structured, content: []any{text(structured), json.RawMessage(resource)}, want: structured + "\n" + resource + "\n" + structured},
+		{name: "structured only", structured: structured, want: structured},
+		{name: "tool error", structured: structured, content: []any{text(structured)}, want: structured + "\n" + structured, isError: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			content, err := json.Marshal(tc.content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture := fmt.Sprintf(`{"content":%s,"structuredContent":%s,"isError":%t}`, content, tc.structured, tc.isError)
+			input, err := json.Marshal(map[string]string{"value": "result:" + fixture})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := ts[0].RunResult(context.Background(), input)
+			if tc.name == "large exact mirror" {
+				// The legacy renderer joined text and structured JSON with a newline.
+				t.Logf("rendered output bytes: legacy %d, actual %d", len(large)+1+len(large), len(result.Output))
+			}
+			if err != nil || result.IsError != tc.isError || result.Output != tc.want {
+				t.Fatalf("output match=%t, bytes=%d (want %d), IsError=%t (want %t), err=%v", result.Output == tc.want, len(result.Output), len(tc.want), result.IsError, tc.isError, err)
+			}
+		})
 	}
 }
 

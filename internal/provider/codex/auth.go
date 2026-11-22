@@ -127,6 +127,32 @@ func token(ctx context.Context, rejected string) (access, account string, err er
 	return access, account, err
 }
 
+// catalogCredentials makes a read-only, non-waiting credential snapshot for
+// the optional catalog. Never refresh here or take the turn's exclusive lock.
+func catalogCredentials(path string) (access, account string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil {
+		return "", ""
+	}
+	var t struct {
+		Access string `json:"access_token"`
+	}
+	if json.NewDecoder(io.LimitReader(f, 64<<10)).Decode(&t) != nil || t.Access == "" {
+		return "", ""
+	}
+	cl := claims(t.Access)
+	if exp, _ := cl["exp"].(float64); int64(exp) <= time.Now().Unix() {
+		return "", ""
+	}
+	auth, _ := cl["https://api.openai.com/auth"].(map[string]any)
+	account, _ = auth["chatgpt_account_id"].(string)
+	return t.Access, account
+}
+
 // withLock opens the token file (0600) under an exclusive lock.
 func withLock(ctx context.Context, fn func(*os.File) error) error {
 	if err := ctx.Err(); err != nil {
