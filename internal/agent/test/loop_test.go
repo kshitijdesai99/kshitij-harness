@@ -47,6 +47,42 @@ func TestSteerInterruptsReply(t *testing.T) {
 	}
 }
 
+// Peer notifications ("[from kh:...") arriving mid-reply are buffered until the
+// current model step completes rather than cancelling and discarding reasoning.
+func TestPeerMessageDoesNotInterruptReply(t *testing.T) {
+	steer := make(chan string, 2)
+	started, release := make(chan struct{}), make(chan struct{})
+	cancelled := false
+	f := &fake{step: func(ctx context.Context, n int, _ []provider.Result) ([]provider.Call, error) {
+		if n == 1 {
+			close(started)
+			select {
+			case <-ctx.Done():
+				cancelled = true
+				return nil, ctx.Err()
+			case <-release:
+				return nil, nil
+			}
+		}
+		return nil, nil
+	}}
+	done := make(chan error, 1)
+	go func() { done <- (agent.Runner{Model: f, Input: steer}).Run(context.Background(), "initial task") }()
+	<-started
+	steer <- "[from kh:worker] done checking"
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if cancelled {
+		t.Fatal("peer message cancelled in-flight reply")
+	}
+	if len(f.got) != 2 || f.got[0] != "initial task" || f.got[1] != "[from kh:worker] done checking" {
+		t.Fatalf("unexpected step inputs: %q", f.got)
+	}
+}
+
 // Local /fork and /new are handled while a reply is active, without cancelling it or
 // entering provider history. Ordinary input keeps its existing steering path.
 func TestLocalForkDoesNotSteerReply(t *testing.T) {

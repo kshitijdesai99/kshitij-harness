@@ -131,12 +131,18 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 		}
 		if setter, ok := c.model.(provider.MemorySetter); ok {
 			// Includes steering and queued queries, not only the initial prompt.
-			state, err := c.model.Save()
-			if err != nil {
-				return fmt.Errorf("retrieve memory: %w", err)
+			var seen map[int64]bool
+			if reader, ok := c.model.(interface{ SeenMemoryText() []string }); ok {
+				seen = memory.SeenTexts(reader.SeenMemoryText())
+			} else {
+				state, err := c.model.Save()
+				if err != nil {
+					return fmt.Errorf("retrieve memory: %w", err)
+				}
+				seen = memory.Seen(state)
 			}
 			retrievalStart := time.Now()
-			relevant, trace, err := c.memory.RecallWithTrace(ctx, c.repo, query, memory.Seen(state), c.budget)
+			relevant, trace, err := c.memory.RecallWithTrace(ctx, c.repo, query, seen, c.budget)
 			elapsed := time.Since(retrievalStart).Round(time.Millisecond)
 			c.lastMemoryDiagnostic = fmt.Sprintf("%s (%s)", trace.Diagnostic(err), elapsed)
 			if err != nil {
@@ -209,14 +215,14 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			return true, nil
 		},
 		AfterTools: func(calls []provider.Call, results []provider.Result) error {
-			if c.archive == nil {
+			if c.archive == nil || len(results) == 0 {
 				return nil
 			}
-			var errs []error
+			records := make([]session.ArchiveRecord, 0, len(results))
 			for _, r := range results {
-				errs = append(errs, c.archive.Append(session.ArchiveRecord{Event: provider.Event{Type: "tool_result", CallID: r.ID, Text: r.Output, IsError: r.IsError}}))
+				records = append(records, session.ArchiveRecord{Event: provider.Event{Type: "tool_result", CallID: r.ID, Text: r.Output, IsError: r.IsError}})
 			}
-			return errors.Join(errs...)
+			return c.archive.AppendBatch(records)
 		}, ExpandMessage: func(message string) string {
 			if setter, ok := c.model.(provider.RuntimeContextSetter); ok {
 				setter.SetRuntimeContext(ecosystemSnapshot)
@@ -319,7 +325,8 @@ func (c *chat) save() error {
 	if saveErr != nil {
 		return fmt.Errorf("save session %s: %w", c.id, saveErr)
 	}
-	return c.snapshotFork()
+	c.storeForkSnapshot(b)
+	return nil
 }
 
 // snapshotFork runs only while the provider is idle. Input can fork this
@@ -333,6 +340,11 @@ func (c *chat) snapshotFork() error {
 	if err != nil {
 		return err
 	}
+	c.storeForkSnapshot(state)
+	return nil
+}
+
+func (c *chat) storeForkSnapshot(state []byte) {
 	if r, ok := c.model.(provider.LastResponder); ok && r.LastResponse() == "" {
 		state = nil
 	}
@@ -340,7 +352,6 @@ func (c *chat) snapshotFork() error {
 	c.forkMu.Lock()
 	c.forkState, c.forkModel, c.forkEffort = state, model, effort
 	c.forkMu.Unlock()
-	return nil
 }
 
 func (c *chat) compact(ctx context.Context) error {

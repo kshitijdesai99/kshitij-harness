@@ -58,7 +58,7 @@ var Defaults = Config{
 - OS permissions apply beyond the starting directory. Use directory-scoped project_capability for target skills. For changes, use workspace prepare at the workspace root, not subdirectories. Read-only lookups must not write.
 - Use workspace record for meaningful decisions: follow local conventions for date, status, rationale, affected areas, verification and outstanding work. Mark superseded decisions; omit secrets, transcripts and routine logs.`,
 	ModelIdleTimeoutSec: 120,
-	TimeoutSec:          30, // short, so a runaway command fails fast and the model retries narrower
+	TimeoutSec:          120, // enough for builds/tests/git push without background sleep polling
 	OutputCap:           20000,
 	Safe: []string{
 		"rg", "grep", "cat", "head", "tail", "ls", "wc", "sed", "find", "pwd", "file", "tree", "echo", "printf",

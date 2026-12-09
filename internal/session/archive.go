@@ -149,6 +149,15 @@ func scrubArchiveValue(v any) any {
 // Append writes immediately; semantic boundaries (not each token) sync to disk.
 // A failure latches so a later successful call cannot hide archive loss.
 func (a *Archive) Append(record ArchiveRecord) error {
+	return a.AppendBatch([]ArchiveRecord{record})
+}
+
+// AppendBatch writes multiple records under one lock and syncs once at the end
+// when any non-delta record is present, avoiding per-tool-result fsync stalls.
+func (a *Archive) AppendBatch(records []ArchiveRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.err != nil {
@@ -157,44 +166,53 @@ func (a *Archive) Append(record ArchiveRecord) error {
 	if a.file == nil {
 		return fmt.Errorf("conversation archive closed")
 	}
-	record.Version, record.SessionID, record.Timestamp = 1, a.id, time.Now().UTC()
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
-		return a.fail(err)
-	}
-	record.ID = hex.EncodeToString(id)
-	record.Text = archiveText(record.Text)
-	if len(record.Input) > 0 {
-		// Scrub string values and explicit binary/image fields without breaking JSON.
-		if !json.Valid(record.Input) {
-			return a.fail(fmt.Errorf("invalid archive tool arguments"))
-		}
-		var input any
-		decoder := json.NewDecoder(bytes.NewReader(record.Input))
-		decoder.UseNumber()
-		if err := decoder.Decode(&input); err != nil {
+	var buf bytes.Buffer
+	needSync := false
+	for _, record := range records {
+		record.Version, record.SessionID, record.Timestamp = 1, a.id, time.Now().UTC()
+		id := make([]byte, 16)
+		if _, err := rand.Read(id); err != nil {
 			return a.fail(err)
 		}
-		input = scrubArchiveValue(input)
-		cleaned, err := json.Marshal(input)
+		record.ID = hex.EncodeToString(id)
+		record.Text = archiveText(record.Text)
+		if len(record.Input) > 0 {
+			// Scrub string values and explicit binary/image fields without breaking JSON.
+			if !json.Valid(record.Input) {
+				return a.fail(fmt.Errorf("invalid archive tool arguments"))
+			}
+			var input any
+			decoder := json.NewDecoder(bytes.NewReader(record.Input))
+			decoder.UseNumber()
+			if err := decoder.Decode(&input); err != nil {
+				return a.fail(err)
+			}
+			input = scrubArchiveValue(input)
+			cleaned, err := json.Marshal(input)
+			if err != nil {
+				return a.fail(err)
+			}
+			record.Input = cleaned
+		}
+		b, err := json.Marshal(record)
 		if err != nil {
 			return a.fail(err)
 		}
-		record.Input = cleaned
+		if len(b)+1 > maxArchiveEvent {
+			return a.fail(fmt.Errorf("archive event exceeds %d bytes", maxArchiveEvent))
+		}
+		buf.Write(b)
+		buf.WriteByte('\n')
+		if record.Type != "assistant_delta" {
+			needSync = true
+		}
 	}
-	b, err := json.Marshal(record)
-	if err != nil {
-		return a.fail(err)
-	}
-	if len(b)+1 > maxArchiveEvent {
-		return a.fail(fmt.Errorf("archive event exceeds %d bytes", maxArchiveEvent))
-	}
-	b = append(b, '\n')
-	n, err := a.file.Write(b)
-	if err == nil && n != len(b) {
+	data := buf.Bytes()
+	n, err := a.file.Write(data)
+	if err == nil && n != len(data) {
 		err = io.ErrShortWrite
 	}
-	if err == nil && record.Type != "assistant_delta" {
+	if err == nil && needSync {
 		err = a.file.Sync()
 	}
 	if err != nil {

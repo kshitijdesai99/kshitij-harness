@@ -91,10 +91,11 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 		out.Diagnostics = append(out.Diagnostics, "hook input exceeds limit")
 		return out
 	}
+	var matched []projectconfig.Hook
 	for _, h := range hooks {
 		if ctx.Err() != nil {
 			out.Diagnostics = append(out.Diagnostics, "hook cancelled: "+ctx.Err().Error())
-			break
+			return out
 		}
 		if h.Event != in.Event {
 			continue
@@ -113,33 +114,54 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 				continue
 			}
 		}
-		result, diagnostic := r.runOne(ctx, h, in, data)
-		if diagnostic != "" {
-			out.Diagnostics = append(out.Diagnostics, diagnostic)
-			continue
-		}
-		var response struct {
-			SystemMessage      string `json:"systemMessage"`
-			AdditionalContext  string `json:"additionalContext"`
-			HookSpecificOutput struct {
-				AdditionalContext string `json:"additionalContext"`
-			} `json:"hookSpecificOutput"`
-		}
-		if len(bytes.TrimSpace(result)) == 0 {
-			continue
-		}
-		if err := json.Unmarshal(result, &response); err != nil {
-			out.Diagnostics = append(out.Diagnostics, "hook returned invalid JSON")
-			continue
-		}
-		if response.SystemMessage != "" {
-			out.Context = append(out.Context, Context{h.Plugin, in.Event, "systemMessage", response.SystemMessage})
-		}
-		for _, s := range []string{response.AdditionalContext, response.HookSpecificOutput.AdditionalContext} {
-			if s != "" {
-				out.Context = append(out.Context, Context{h.Plugin, in.Event, "additionalContext", s})
+		matched = append(matched, h)
+	}
+	type hookOutcome struct {
+		context    []Context
+		diagnostic string
+	}
+	outcomes := make([]hookOutcome, len(matched))
+	var wg sync.WaitGroup
+	for i, h := range matched {
+		i, h := i, h
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, diagnostic := r.runOne(ctx, h, in, data)
+			if diagnostic != "" {
+				outcomes[i].diagnostic = diagnostic
+				return
 			}
+			var response struct {
+				SystemMessage      string `json:"systemMessage"`
+				AdditionalContext  string `json:"additionalContext"`
+				HookSpecificOutput struct {
+					AdditionalContext string `json:"additionalContext"`
+				} `json:"hookSpecificOutput"`
+			}
+			if len(bytes.TrimSpace(result)) == 0 {
+				return
+			}
+			if err := json.Unmarshal(result, &response); err != nil {
+				outcomes[i].diagnostic = "hook returned invalid JSON"
+				return
+			}
+			if response.SystemMessage != "" {
+				outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", response.SystemMessage})
+			}
+			for _, s := range []string{response.AdditionalContext, response.HookSpecificOutput.AdditionalContext} {
+				if s != "" {
+					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "additionalContext", s})
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, outcome := range outcomes {
+		if outcome.diagnostic != "" {
+			out.Diagnostics = append(out.Diagnostics, outcome.diagnostic)
 		}
+		out.Context = append(out.Context, outcome.context...)
 	}
 	return out
 }

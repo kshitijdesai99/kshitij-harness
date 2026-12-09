@@ -117,16 +117,23 @@ func (r Runner) Run(ctx context.Context, task string) error {
 			r.Activity("waiting for model")
 		}
 		messagePending = false // provider now owns any staged input
-		calls, line, err := step(ctx, p, user, results, steer, r.Notice)
+		calls, line, deferred, err := step(ctx, p, user, results, steer, r.Notice)
 		results = nil // supplied outputs now belong to provider history
 		if err != nil {
 			return err
 		}
 		if line != "" { // steered: the cut-off reply was dropped, go again with the line
+			if len(deferred) > 0 {
+				line = strings.Join(append(deferred, line), "\n")
+			}
 			user, results = line, nil
 			continue
 		}
 		if len(calls) == 0 {
+			if len(deferred) > 0 {
+				user, results = strings.Join(deferred, "\n"), nil
+				continue
+			}
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -169,8 +176,11 @@ func (r Runner) Run(ctx context.Context, task string) error {
 		}
 		results = compactResults(results)
 		var held []string
+		if len(deferred) > 0 {
+			held = append(held, deferred...)
+		}
 		if r.Held != nil {
-			held = r.Held()
+			held = append(held, r.Held()...)
 		}
 		user = queued(held, steer)
 	}
@@ -205,9 +215,10 @@ func withPastedImage(p Stepper, text string) (string, error) {
 	return text, nil
 }
 
-// step runs one model reply, but gives up on it as soon as the user types a
-// line, and returns that line instead.
-func step(ctx context.Context, p Stepper, user string, results []provider.Result, steer <-chan string, notice func(string)) ([]provider.Call, string, error) {
+// step runs one model reply, cancelling immediately if the human types a
+// steering line. Peer notifications ("[from kh:...") are buffered until the
+// in-flight reply completes so multi-agent chatter does not discard reasoning.
+func step(ctx context.Context, p Stepper, user string, results []provider.Result, steer <-chan string, notice func(string)) ([]provider.Call, string, []string, error) {
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type reply struct {
@@ -219,10 +230,11 @@ func step(ctx context.Context, p Stepper, user string, results []provider.Result
 		calls, err := p.Step(sctx, user, results)
 		done <- reply{calls, err}
 	}()
+	var deferred []string
 	for {
 		select {
 		case r := <-done:
-			return r.calls, "", r.err
+			return r.calls, "", deferred, r.err
 		case line, ok := <-steer:
 			if !ok { // Ctrl-D: stop listening, let the reply finish
 				steer = nil
@@ -231,12 +243,16 @@ func step(ctx context.Context, p Stepper, user string, results []provider.Result
 			if line == "" {
 				continue
 			}
+			if strings.HasPrefix(line, "[from kh:") {
+				deferred = append(deferred, line)
+				continue
+			}
 			cancel()
 			<-done // the provider drops its partial reply on cancel
 			if notice != nil {
 				notice("\n(steered)")
 			}
-			return nil, line, nil
+			return nil, line, deferred, nil
 		}
 	}
 }

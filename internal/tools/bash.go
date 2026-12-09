@@ -29,16 +29,18 @@ func BashWithPolicy(c config.Config, approval Approver, policy *ApprovalPolicy) 
 	timeout := time.Duration(c.TimeoutSec) * time.Second
 	t := Tool{
 		Name:        "bash",
-		Description: "Run any shell command on the user's machine, with network and filesystem access subject to OS permissions. Starts in the current dir. Commands require approval unless auto is enabled or the command is classified as safe. Batch related searches and narrow numbered ranges in one call. Output is capped; if clipped, reread a narrower range before editing.",
+		Description: "Run any shell command on the user's machine, with network and filesystem access subject to OS permissions. Starts in the current dir. Commands require approval unless auto is enabled or the command is classified as safe. Batch related searches and narrow numbered ranges in one call. Set timeout_sec (up to 600) for long test suites or builds instead of background sleep polling. Output is capped; if clipped, reread a narrower range before editing.",
 		Params: map[string]any{
 			"command":      map[string]any{"type": "string"},
 			"exact_output": map[string]any{"type": "boolean", "description": "preserve shell capture when exact text is needed; output_cap still applies. Prefer narrow reads."},
+			"timeout_sec":  map[string]any{"type": "integer", "description": "optional per-command timeout in seconds (1-600); overrides default timeout_sec for long builds/tests."},
 		},
 		Required: []string{"command"},
 		RunResult: func(ctx context.Context, input json.RawMessage) (provider.Result, error) {
 			var in struct {
 				Command     string
 				ExactOutput bool `json:"exact_output"`
+				TimeoutSec  int  `json:"timeout_sec"`
 			}
 			if json.Unmarshal(input, &in) != nil || strings.TrimSpace(in.Command) == "" {
 				return provider.Result{}, fmt.Errorf("need a command")
@@ -48,6 +50,13 @@ func BashWithPolicy(c config.Config, approval Approver, policy *ApprovalPolicy) 
 			}
 			if c.TimeoutSec <= 0 || int64(c.TimeoutSec) > int64((1<<63-1)/time.Second) {
 				return provider.Result{}, fmt.Errorf("timeout_sec must be positive and fit a time.Duration")
+			}
+			cmdTimeout := timeout
+			if in.TimeoutSec > 0 {
+				sec := min(in.TimeoutSec, 600)
+				cmdTimeout = time.Duration(sec) * time.Second
+			} else if in.TimeoutSec < 0 {
+				return provider.Result{}, fmt.Errorf("timeout_sec must be positive")
 			}
 			if c.OutputCap <= 0 {
 				return provider.Result{}, fmt.Errorf("output_cap must be positive")
@@ -75,7 +84,7 @@ func BashWithPolicy(c config.Config, approval Approver, policy *ApprovalPolicy) 
 			}
 			// No profile/rc: starts without loading the user's shell setup.
 			argv := []string{"/bin/bash", "--noprofile", "--norc", "-c", in.Command}
-			result, err := run(ctx, argv, timeout, c.OutputCap)
+			result, err := run(ctx, argv, cmdTimeout, c.OutputCap)
 			result.PreserveOutput = result.PreserveOutput || in.ExactOutput
 			return result, err
 		},

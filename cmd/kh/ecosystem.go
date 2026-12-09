@@ -368,7 +368,7 @@ Root is always manager; descendants start as workers and can use set_role. Follo
 
 const managerRoleInstructions = `Manager (Leader):
 Define objectives, standards and constraints for delegated work; coordinate execution. Delegate implementation and integration edits, routine tests, builds, installs, restarts, and substantial investigation/source or document exploration. On promotion, hand off current execution before continuing. Managers do not take over execution when workers finish or capacity is full: reuse, reassign or spawn a scoped worker when able; wait, inspect or stop work if full. Capacity is ecosystem-wide; never bypass admission.
-Evaluate outcomes, decisions and gaps against the objective and standards; assess evidence, resolve conflicts and report verified outcomes. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
+Evaluate outcomes, decisions and gaps against the objective and standards; assess evidence, resolve conflicts and report verified outcomes. Use agents wait instead of bash sleep polling loops to await worker completion. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
 Improve capabilities and processes and mistake-proof the system: turn feedback and recurring failure modes into durable guardrails where appropriate and authorized, such as tests or clearer checks. This does not authorize memory writes or bypass existing approvals.`
 
 const workerRoleInstructions = `Worker:

@@ -274,15 +274,51 @@ func setHeaders(req *http.Request, access, account string) {
 const memoryOriginKey = "kh_memory"
 
 func hostMemory(item map[string]any) bool {
+	_, ok := hostMemoryText(item)
+	return ok
+}
+
+func hostMemoryText(item map[string]any) (string, bool) {
 	if item[memoryOriginKey] != true || item["type"] != "message" || item["role"] != "user" {
-		return false
+		return "", false
+	}
+	// Fast path for in-memory items created by Step() without JSON round-trip.
+	if parts, ok := item["content"].([]map[string]any); ok {
+		if len(parts) != 1 || parts[0]["type"] != "input_text" {
+			return "", false
+		}
+		text, _ := parts[0]["text"].(string)
+		return text, strings.HasPrefix(text, provider.MemoryHeader+"\n")
+	}
+	if parts, ok := item["content"].([]any); ok {
+		if len(parts) != 1 {
+			return "", false
+		}
+		p, ok := parts[0].(map[string]any)
+		if !ok || p["type"] != "input_text" {
+			return "", false
+		}
+		text, _ := p["text"].(string)
+		return text, strings.HasPrefix(text, provider.MemoryHeader+"\n")
 	}
 	var parts []struct{ Type, Text string }
 	b, err := json.Marshal(item["content"])
 	if err != nil || json.Unmarshal(b, &parts) != nil || len(parts) != 1 {
-		return false
+		return "", false
 	}
-	return parts[0].Type == "input_text" && strings.HasPrefix(parts[0].Text, provider.MemoryHeader+"\n")
+	return parts[0].Text, parts[0].Type == "input_text" && strings.HasPrefix(parts[0].Text, provider.MemoryHeader+"\n")
+}
+
+// SeenMemoryText returns host-injected memory message bodies directly from
+// in-memory history without serializing the full conversation.
+func (c *Client) SeenMemoryText() []string {
+	var texts []string
+	for _, item := range c.input {
+		if text, ok := hostMemoryText(item); ok {
+			texts = append(texts, text)
+		}
+	}
+	return texts
 }
 
 const (

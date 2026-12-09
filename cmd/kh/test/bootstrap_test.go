@@ -23,11 +23,17 @@ func assertCompactToolSchemas(t *testing.T, request projectCLIRequest) {
 		name, _ := tool["name"].(string)
 		names[name] = true
 	}
-	if len(names) != 2 || !names["tool_registry"] || !names["tool_invoke"] {
-		t.Fatalf("provider must expose fixed registry facade only: %v", names)
+	want := []string{"tool_registry", "tool_invoke", "bash", "edit", "agents", "workspace"}
+	if len(names) != len(want) {
+		t.Fatalf("provider must expose compact core + registry facade only: %v", names)
+	}
+	for _, name := range want {
+		if !names[name] {
+			t.Fatalf("provider missing expected core/registry tool %q: %v", name, names)
+		}
 	}
 	encoded, err := json.Marshal(request.Tools)
-	if err != nil || len(encoded) > 4000 {
+	if err != nil || len(encoded) > 12000 {
 		t.Fatalf("compact tool JSON bytes=%d: %v", len(encoded), err)
 	}
 }
@@ -58,7 +64,7 @@ func TestCompactBootstrapFreshResumeAndToollessCompaction(t *testing.T) {
 		return string(out)
 	}
 	out := run("", "-p", "fresh compact bootstrap")
-	if !strings.Contains(out, "2 tool wrappers") || !strings.Contains(out, "capabilities on demand") {
+	if !strings.Contains(out, "6 tool wrappers") || !strings.Contains(out, "capabilities on demand") {
 		t.Fatal(out)
 	}
 	first, afterDirect := <-requests, <-requests
@@ -149,7 +155,8 @@ func TestCompactBootstrapHostedWebActivation(t *testing.T) {
 				select {
 				case request := <-requests:
 					assertCompactToolSchemas(t, request)
-					want := 2
+					base := 6
+					want := base
 					if hosted {
 						want++
 					}
@@ -164,7 +171,7 @@ func TestCompactBootstrapHostedWebActivation(t *testing.T) {
 							t.Fatalf("unexpected tool schema: %v", tool)
 						}
 					}
-					if len(request.Tools) != want || hostedCount != want-2 || request.ToolChoice != "auto" {
+					if len(request.Tools) != want || hostedCount != want-base || request.ToolChoice != "auto" {
 						t.Fatalf("hosted=%t: tools=%v choice=%q", hosted, request.Tools, request.ToolChoice)
 					}
 					if request.PromptCacheKey == "" {

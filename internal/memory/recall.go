@@ -60,20 +60,37 @@ func Seen(state []byte) map[int64]bool {
 		if !strings.HasPrefix(text, Header+"\n") {
 			continue
 		}
-		for _, line := range strings.Split(strings.TrimPrefix(text, Header+"\n"), "\n") {
-			m := marker.FindStringSubmatch(line)
-			if len(m) == 0 {
-				continue
-			}
-			if id, err := strconv.ParseInt(m[2], 10, 64); err == nil && id > 0 {
-				if m[1] == "expired " {
-					id = -id // separate delivery receipt; never conflate with original
-				}
-				seen[id] = true
-			}
-		}
+		collectSeenIDs(seen, text)
 	}
 	return seen
+}
+
+// SeenTexts extracts memory IDs from pre-validated host memory message bodies,
+// avoiding full-history JSON serialization/deserialization on every turn.
+func SeenTexts(texts []string) map[int64]bool {
+	seen := map[int64]bool{}
+	for _, text := range texts {
+		if !strings.HasPrefix(text, Header+"\n") {
+			continue
+		}
+		collectSeenIDs(seen, text)
+	}
+	return seen
+}
+
+func collectSeenIDs(seen map[int64]bool, text string) {
+	for _, line := range strings.Split(strings.TrimPrefix(text, Header+"\n"), "\n") {
+		m := marker.FindStringSubmatch(line)
+		if len(m) == 0 {
+			continue
+		}
+		if id, err := strconv.ParseInt(m[2], 10, 64); err == nil && id > 0 {
+			if m[1] == "expired " {
+				id = -id // separate delivery receipt; never conflate with original
+			}
+			seen[id] = true
+		}
+	}
 }
 
 // Recall builds the memory message for one user message, holding only what

@@ -22,6 +22,8 @@ func TestNativeAgentsDispatch(t *testing.T) {
 		{Action: "set_role", Role: "manager"},
 		{Action: "set_role", Role: "worker"},
 		{Action: "inspect", Address: "kh:review"},
+		{Action: "wait", Address: "kh:review", TimeoutSec: 30},
+		{Action: "wait"},
 		{Action: "stop", Address: "kh:review"},
 		{Action: "stop", Address: "kh:review", Scope: "agent"},
 		{Action: "stop", Address: "kh:review", Scope: "subtree"},
@@ -68,6 +70,9 @@ func TestNativeAgentsRejectInvalidRequests(t *testing.T) {
 		`{"action":"list","role":"manager"}`, `{"action":"stats","scope":"agent"}`,
 		`{"action":"send","address":" ","message":"hello"}`,
 		`{"action":"send","address":"kh:review\n","message":"hello"}`,
+		`{"action":"wait","timeout_sec":999}`,
+		`{"action":"wait","timeout_sec":-1}`,
+		`{"action":"list","timeout_sec":10}`,
 	} {
 		if _, err := tool.Run(ctx, []byte(input)); err == nil {
 			t.Errorf("accepted %s", input)
@@ -83,7 +88,7 @@ func TestNativeAgentsRejectInvalidRequests(t *testing.T) {
 func TestNativeAgentsEcosystemSchema(t *testing.T) {
 	tool := tools.Agents(nil)
 	for field, want := range map[string][]string{
-		"action": {"spawn", "assign", "send", "list", "set_role", "stats", "inspect", "peek", "stop"},
+		"action": {"spawn", "assign", "send", "list", "set_role", "stats", "inspect", "peek", "wait", "stop"},
 		"role":   {"manager", "worker"},
 		"scope":  {"agent", "subtree"},
 	} {

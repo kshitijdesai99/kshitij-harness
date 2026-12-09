@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -78,6 +79,18 @@ func Login(ctx context.Context) error {
 	return withLock(context.Background(), func(f *os.File) error { return save(f, t) })
 }
 
+type cachedToken struct {
+	path    string
+	access  string
+	account string
+	exp     time.Time
+}
+
+var (
+	tokenCacheMu sync.RWMutex
+	tokenCache   cachedToken
+)
+
 // Token returns a fresh access token and the ChatGPT account ID.
 func Token(ctx context.Context) (access, account string, err error) {
 	return token(ctx, "")
@@ -86,9 +99,19 @@ func Token(ctx context.Context) (access, account string, err error) {
 // rejected is the access token the server reported expired. Reuse newer
 // credentials if another process already refreshed it while we waited.
 func token(ctx context.Context, rejected string) (access, account string, err error) {
+	path := tokenPath()
+	if rejected == "" {
+		tokenCacheMu.RLock()
+		c := tokenCache
+		tokenCacheMu.RUnlock()
+		if c.path == path && c.access != "" && time.Until(c.exp) >= refreshEarly {
+			return c.access, c.account, nil
+		}
+	}
 	// Bound lock acquisition and refresh together, even without a parent deadline.
 	ctx, cancel := context.WithTimeout(ctx, tokenTimeout)
 	defer cancel()
+	var expTime time.Time
 	err = withLock(ctx, func(f *os.File) error {
 		var t tokens
 		if json.NewDecoder(f).Decode(&t) != nil || t.Refresh == "" {
@@ -120,10 +143,19 @@ func token(ctx context.Context, rejected string) (access, account string, err er
 			t = n
 		}
 		access = t.Access
-		auth, _ := claims(t.Access)["https://api.openai.com/auth"].(map[string]any)
+		cl := claims(t.Access)
+		if exp, _ := cl["exp"].(float64); exp > 0 {
+			expTime = time.Unix(int64(exp), 0)
+		}
+		auth, _ := cl["https://api.openai.com/auth"].(map[string]any)
 		account, _ = auth["chatgpt_account_id"].(string)
 		return nil
 	})
+	if err == nil {
+		tokenCacheMu.Lock()
+		tokenCache = cachedToken{path: path, access: access, account: account, exp: expTime}
+		tokenCacheMu.Unlock()
+	}
 	return access, account, err
 }
 

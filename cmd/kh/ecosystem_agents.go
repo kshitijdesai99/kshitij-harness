@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"kh/internal/config"
 	"kh/internal/ecosystem"
@@ -47,6 +49,8 @@ func agentOperation(ctx context.Context, args []string, cfg config.Config) (stri
 			TaskStatus ecosystem.TaskStatus `json:"task_status"`
 		}{a, status})
 		return string(b), err
+	case "wait":
+		return e.waitAgent(ctx, args[1:])
 	case "agents":
 		if len(args) != 1 {
 			return "", fmt.Errorf("usage: kh agents")
@@ -125,6 +129,100 @@ func agentOperation(ctx context.Context, args []string, cfg config.Config) (stri
 		return out + "; address " + reservation.Agent.Address, nil
 	}
 	return "", fmt.Errorf("unknown agent command: %s", args[0])
+}
+
+func (e *ecosystemRuntime) waitAgent(ctx context.Context, args []string) (string, error) {
+	var address string
+	timeout := 60 * time.Second
+	if len(args) >= 1 && args[0] != "" {
+		if !validAddress(args[0]) {
+			return "", fmt.Errorf("usage: kh wait [kh:<address>] [timeout_sec]")
+		}
+		address = args[0]
+	}
+	if len(args) >= 2 && args[1] != "" {
+		sec, err := strconv.Atoi(args[1])
+		if err != nil || sec < 1 || sec > 300 {
+			return "", fmt.Errorf("wait timeout_sec must be between 1 and 300")
+		}
+		timeout = time.Duration(sec) * time.Second
+	}
+	if len(args) > 2 {
+		return "", fmt.Errorf("usage: kh wait [kh:<address>] [timeout_sec]")
+	}
+	deadline := time.Now().Add(timeout)
+	// Track active children on entry when waiting for any child to finish.
+	initialActive := map[string]bool{}
+	if address == "" {
+		_ = e.reconcile(ctx)
+		all, err := e.store.List(ctx, e.self.EcosystemID)
+		if err != nil {
+			return "", err
+		}
+		for _, a := range all {
+			if a.ParentID == e.self.ID && (a.State == ecosystem.Reserved || a.State == ecosystem.Starting || a.State == ecosystem.Running || a.State == ecosystem.Stopping) {
+				initialActive[a.ID] = true
+			}
+		}
+		if len(initialActive) == 0 {
+			b, err := json.Marshal(map[string]any{"status": "no_active_children"})
+			return string(b), err
+		}
+	}
+	tick := time.NewTicker(250 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		_ = e.reconcile(ctx)
+		if address != "" {
+			a, err := e.store.Resolve(ctx, e.self.EcosystemID, address)
+			if err != nil {
+				return "", err
+			}
+			status, err := e.store.TaskStatus(ctx, a.ID)
+			if err != nil {
+				return "", err
+			}
+			done := a.State != ecosystem.Reserved && a.State != ecosystem.Starting && a.State != ecosystem.Running && a.State != ecosystem.Stopping
+			if done || time.Now().After(deadline) {
+				b, err := json.Marshal(struct {
+					ecosystem.Agent
+					TaskStatus ecosystem.TaskStatus `json:"task_status"`
+					TimedOut   bool                 `json:"timed_out,omitempty"`
+				}{a, status, !done})
+				return string(b), err
+			}
+		} else {
+			all, err := e.store.List(ctx, e.self.EcosystemID)
+			if err != nil {
+				return "", err
+			}
+			var finished []ecosystem.Agent
+			remaining := 0
+			for _, a := range all {
+				if !initialActive[a.ID] {
+					continue
+				}
+				if a.State == ecosystem.Reserved || a.State == ecosystem.Starting || a.State == ecosystem.Running || a.State == ecosystem.Stopping {
+					remaining++
+				} else {
+					finished = append(finished, a)
+				}
+			}
+			if len(finished) > 0 || remaining == 0 || time.Now().After(deadline) {
+				b, err := json.Marshal(map[string]any{
+					"finished":  finished,
+					"remaining": remaining,
+					"timed_out": len(finished) == 0 && remaining > 0,
+				})
+				return string(b), err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-tick.C:
+		}
+	}
 }
 
 // read-only shell helpers must use the active registry address even when the

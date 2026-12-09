@@ -132,7 +132,7 @@ func main() {
 			}
 			exit(clipboardPaste(args[1]))
 			return
-		case "spawn", "assign", "send", "peek", "inspect", "agents", "stats", "set_role", "stop":
+		case "spawn", "assign", "send", "peek", "inspect", "wait", "agents", "stats", "set_role", "stop":
 			exit(agentCommand(args, cfg))
 			return
 		case "plugins":
@@ -313,7 +313,7 @@ func main() {
 	}
 	registry, err := tools.NewRegistry(ts)
 	exit(err)
-	exposed := registry.Tools()
+	exposed := registry.ToolsWithDirect(directCoreTools...)
 	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
 	chatConfig := cfg
 	chatConfig.System += runtimeInstructions(project, cwd, cfg.WebSearch)

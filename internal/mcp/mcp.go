@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"kh/internal/provider"
@@ -96,119 +97,155 @@ type Options struct {
 
 // ConnectWithOptions retains Connect's startup behavior, with an optional separate
 // five-minute, cancelable browser authorization before retrying startup once.
+// Configured servers connect concurrently while preserving deterministic output order.
 func ConnectWithOptions(ctx context.Context, servers map[string]Server, options Options) ([]tools.Tool, func(), []string) {
-	var ts []tools.Tool
-	var warnings []string
-	var connections []transport
 	names := make([]string, 0, len(servers))
 	for name := range servers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	used := map[string]bool{}
-	for _, name := range names {
-		report := ConnectionResult{Name: name, Status: "failed"}
-		s, err := expand(servers[name])
-		var tr transport
-		if err == nil {
-			switch strings.ToLower(s.Type) {
-			case "", "stdio", "http", "streamable-http":
-				if s.Type == "" && s.URL != "" || strings.ToLower(s.Type) == "http" || strings.ToLower(s.Type) == "streamable-http" {
-					tr, err = newHTTP(ctx, s, options.OAuth)
-				} else {
-					tr, err = newStdio(ctx, s)
-				}
-			case "sse":
-				err = fmt.Errorf("legacy SSE transport is unsupported; use streamable HTTP")
-			default:
-				err = fmt.Errorf("unsupported MCP transport")
+	type connectOutcome struct {
+		name         string
+		report       ConnectionResult
+		tr           transport
+		capabilities map[string]json.RawMessage
+		discovered   []remoteTool
+		err          error
+	}
+	outcomes := make([]connectOutcome, len(names))
+	var oauthMu sync.Mutex
+	var wg sync.WaitGroup
+	for i, name := range names {
+		i, name := i, name
+		server := servers[name]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			outcome := connectOutcome{
+				name:   name,
+				report: ConnectionResult{Name: name, Status: "failed"},
 			}
-		}
-		if err == nil {
-			startup, cancel := context.WithTimeout(ctx, startupTimeout)
-			var discovered []remoteTool
-			var capabilities map[string]json.RawMessage
-			start := func() {
-				capabilities, err = initialize(startup, tr)
-				if _, ok := capabilities["tools"]; err == nil && ok {
-					discovered, err = discover(startup, tr)
-				}
-			}
-			start()
-			if needed, ok := err.(*oauthRequired); ok {
-				cancel()
-				authorization, stop := context.WithTimeout(ctx, 5*time.Minute)
-				err = needed.auth.authorize(authorization, needed.challenge, needed.rejected)
-				stop()
-				if err == nil {
-					startup, cancel = context.WithTimeout(ctx, startupTimeout)
-					if capabilities != nil {
-						discovered, err = discover(startup, tr)
-					} else {
-						start()
-					}
-				}
-			}
-			cancel()
+			s, err := expand(server)
+			var tr transport
 			if err == nil {
-				report.Status = "connected"
-				_, report.Resources = capabilities["resources"]
-				_, report.Prompts = capabilities["prompts"]
-				for _, remote := range discovered {
-					report.ToolNames = append(report.ToolNames, remote.Name)
-				}
-				sort.Strings(report.ToolNames)
-				connections = append(connections, tr)
-				ts = append(ts, contentTools(name, tr, capabilities, used)...)
-				sort.SliceStable(discovered, func(i, j int) bool { return discovered[i].Name < discovered[j].Name })
-				for _, remote := range discovered {
-					remote := remote
-					toolName := uniqueName(name, remote.Name, used)
-					props, _ := remote.InputSchema["properties"].(map[string]any)
-					var required []string
-					if values, ok := remote.InputSchema["required"].([]any); ok {
-						for _, value := range values {
-							if v, ok := value.(string); ok {
-								required = append(required, v)
-							}
-						}
+				switch strings.ToLower(s.Type) {
+				case "", "stdio", "http", "streamable-http":
+					if s.Type == "" && s.URL != "" || strings.ToLower(s.Type) == "http" || strings.ToLower(s.Type) == "streamable-http" {
+						tr, err = newHTTP(ctx, s, options.OAuth)
+					} else {
+						tr, err = newStdio(ctx, s)
 					}
-					run := func(ctx context.Context, input json.RawMessage) (provider.Result, error) {
-						var args map[string]json.RawMessage
-						if len(input) == 0 {
-							input = json.RawMessage(`{}`)
-						}
-						if len(input) > maxResponse || json.Unmarshal(input, &args) != nil || args == nil {
-							return provider.Result{}, fmt.Errorf("MCP arguments must be a JSON object within size limit")
-						}
-						callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-						defer cancel()
-						raw, err := tr.request(callCtx, "tools/call", map[string]any{"name": remote.Name, "arguments": input})
-						if err != nil {
-							return provider.Result{}, err
-						}
-						return renderResult(raw)
-					}
-					ts = append(ts, tools.Tool{Name: toolName, Description: remote.Description, InputSchema: remote.InputSchema, Params: props, Required: required,
-						RunResult: run,
-						Run: func(ctx context.Context, input json.RawMessage) (string, error) {
-							result, err := run(ctx, input)
-							if err == nil && result.IsError {
-								err = fmt.Errorf("MCP tool reported an error")
-							}
-							return result.Output, err
-						}})
+				case "sse":
+					err = fmt.Errorf("legacy SSE transport is unsupported; use streamable HTTP")
+				default:
+					err = fmt.Errorf("unsupported MCP transport")
 				}
 			}
-		}
-		if err != nil {
-			if tr != nil {
-				tr.close()
+			if err == nil {
+				startup, cancel := context.WithTimeout(ctx, startupTimeout)
+				var discovered []remoteTool
+				var capabilities map[string]json.RawMessage
+				start := func() {
+					capabilities, err = initialize(startup, tr)
+					if _, ok := capabilities["tools"]; err == nil && ok {
+						discovered, err = discover(startup, tr)
+					}
+				}
+				start()
+				if needed, ok := err.(*oauthRequired); ok {
+					cancel()
+					oauthMu.Lock()
+					authorization, stop := context.WithTimeout(ctx, 5*time.Minute)
+					err = needed.auth.authorize(authorization, needed.challenge, needed.rejected)
+					stop()
+					oauthMu.Unlock()
+					if err == nil {
+						startup, cancel = context.WithTimeout(ctx, startupTimeout)
+						if capabilities != nil {
+							discovered, err = discover(startup, tr)
+						} else {
+							start()
+						}
+					}
+				}
+				cancel()
+				if err == nil {
+					outcome.report.Status = "connected"
+					_, outcome.report.Resources = capabilities["resources"]
+					_, outcome.report.Prompts = capabilities["prompts"]
+					for _, remote := range discovered {
+						outcome.report.ToolNames = append(outcome.report.ToolNames, remote.Name)
+					}
+					sort.Strings(outcome.report.ToolNames)
+					outcome.capabilities = capabilities
+					outcome.discovered = discovered
+				}
 			}
-			warnings = append(warnings, fmt.Sprintf("MCP server %q: %s", name, err))
+			outcome.tr = tr
+			outcome.err = err
+			outcomes[i] = outcome
+		}()
+	}
+	wg.Wait()
+
+	var ts []tools.Tool
+	var warnings []string
+	var connections []transport
+	used := map[string]bool{}
+	for _, outcome := range outcomes {
+		name := outcome.name
+		if outcome.err == nil {
+			tr := outcome.tr
+			connections = append(connections, tr)
+			ts = append(ts, contentTools(name, tr, outcome.capabilities, used)...)
+			discovered := outcome.discovered
+			sort.SliceStable(discovered, func(i, j int) bool { return discovered[i].Name < discovered[j].Name })
+			for _, remote := range discovered {
+				remote := remote
+				toolName := uniqueName(name, remote.Name, used)
+				props, _ := remote.InputSchema["properties"].(map[string]any)
+				var required []string
+				if values, ok := remote.InputSchema["required"].([]any); ok {
+					for _, value := range values {
+						if v, ok := value.(string); ok {
+							required = append(required, v)
+						}
+					}
+				}
+				run := func(ctx context.Context, input json.RawMessage) (provider.Result, error) {
+					var args map[string]json.RawMessage
+					if len(input) == 0 {
+						input = json.RawMessage(`{}`)
+					}
+					if len(input) > maxResponse || json.Unmarshal(input, &args) != nil || args == nil {
+						return provider.Result{}, fmt.Errorf("MCP arguments must be a JSON object within size limit")
+					}
+					callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+					defer cancel()
+					raw, err := tr.request(callCtx, "tools/call", map[string]any{"name": remote.Name, "arguments": input})
+					if err != nil {
+						return provider.Result{}, err
+					}
+					return renderResult(raw)
+				}
+				ts = append(ts, tools.Tool{Name: toolName, Description: remote.Description, InputSchema: remote.InputSchema, Params: props, Required: required,
+					RunResult: run,
+					Run: func(ctx context.Context, input json.RawMessage) (string, error) {
+						result, err := run(ctx, input)
+						if err == nil && result.IsError {
+							err = fmt.Errorf("MCP tool reported an error")
+						}
+						return result.Output, err
+					}})
+			}
+		} else {
+			if outcome.tr != nil {
+				outcome.tr.close()
+			}
+			warnings = append(warnings, fmt.Sprintf("MCP server %q: %s", name, outcome.err))
 		}
 		if options.Observe != nil {
-			options.Observe(report)
+			options.Observe(outcome.report)
 		}
 	}
 	return ts, func() {

@@ -79,6 +79,16 @@ func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPol
 			args = []string{"stats"}
 		case "inspect":
 			args = []string{"inspect", request.Address}
+		case "wait":
+			args = []string{"wait"}
+			if request.Address != "" {
+				args = append(args, request.Address)
+			} else {
+				args = append(args, "")
+			}
+			if request.TimeoutSec > 0 {
+				args = append(args, strconv.Itoa(request.TimeoutSec))
+			}
 		case "set_role":
 			args = []string{"set_role", request.Role}
 		case "stop":
@@ -113,9 +123,6 @@ func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPol
 		}
 		return out, err
 	})
-	if self, err := address(); err == nil {
-		tool.Description += " Your address is " + self + "."
-	}
 	return tool
 }
 
