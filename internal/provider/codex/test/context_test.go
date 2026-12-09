@@ -51,7 +51,7 @@ func TestContextEmptyContinuationAndOrderedResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumed := codex.New(config.Defaults, "", nil, nil)
+	resumed := codex.New(config.Defaults, nil, nil)
 	if err := resumed.Load(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestContextFailureAndCancellationRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			q := codex.New(config.Defaults, "", nil, nil)
+			q := codex.New(config.Defaults, nil, nil)
 			if err := q.Load(b); err != nil {
 				t.Fatal(err)
 			}

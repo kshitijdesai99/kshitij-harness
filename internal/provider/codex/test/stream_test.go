@@ -46,7 +46,7 @@ func mockCodex(t *testing.T, stream string) *codex.Client {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(stream)), Header: make(http.Header)}, nil
 	})}
 	t.Cleanup(func() { http.DefaultClient = old })
-	return codex.New(config.Defaults, "", nil, nil)
+	return codex.New(config.Defaults, nil, nil)
 }
 
 const toolItem = `data: {"type":"response.output_item.done","item":{"type":"function_call","id":"server-id","call_id":"call-1","name":"bash","arguments":"{\"command\":\"pwd\"}"}}` + "\n\n"
@@ -115,7 +115,7 @@ func TestAssistantPhasesStreamAndReplay(t *testing.T) {
 		`data: {"type":"response.output_item.done","item":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Final answer."}]}}` + "\n\n" + completeEvent
 	mockCodex(t, stream)
 	out := &phaseOutput{}
-	p := codex.New(config.Defaults, "", nil, out)
+	p := codex.New(config.Defaults, nil, out)
 	if _, err := p.Step(context.Background(), "question", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestAssistantPhasesStreamAndReplay(t *testing.T) {
 func TestAdapterStreamsThroughInjectedRenderer(t *testing.T) {
 	_ = mockCodex(t, `data: {"type":"response.output_text.delta","delta":"hello"}`+"\n\n"+completeEvent)
 	var out strings.Builder
-	p := codex.New(config.Defaults, "", nil, terminal.Renderer{Out: &out, Err: &out})
+	p := codex.New(config.Defaults, nil, terminal.Renderer{Out: &out, Err: &out})
 	if _, err := p.Step(context.Background(), "question", nil); err != nil {
 		t.Fatal(err)
 	}

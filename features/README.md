@@ -14,7 +14,7 @@ Shared guides: [Architecture](architecture.md) · [Development](development.md) 
 | [Shell commands](shell.md) | 2026-09-28 | Output handling, OS-permission filesystem access, explicit verified-state Git push |
 | [Structured editing](editing.md) | 2026-09-28 | Validated batches and cross-folder edits |
 | [Web search](web-search.md) | 2026-09-28 | Visible search/open/find actions; hosted schema activated on demand |
-| [Repository map](repository-map.md) | 2026-09-28 | Git-only scope; now opt-in |
+| [Repository map (retired)](repository-map.md) | 2026-09-28 | Opt-in from 2026-09-29; removed 2026-12-09 in favor of on-demand inspection |
 | [Project configuration](project-configuration.md) | 2026-10-30 | `.agents`/`.agent`/`.claude`, compact on-demand context, validated assignment foundations, local plugins and explicitly trusted bounded hooks, MCP OAuth and connector inventory |
 
 ## Interactive control

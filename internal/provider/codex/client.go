@@ -37,7 +37,6 @@ type Client struct {
 	model               string
 	effort              string
 	rules               string // always today's config, so rule changes reach old sessions
-	repoMap             string // frozen per session: it changes often and would miss the cache
 	memory              string // memory message for the next user message; saved with it, so it is sent once
 	context             string // non-user reference context for the next Step, including empty-user continuations
 	runtimeContext      string // live host metadata, neither saved nor replayed
@@ -56,7 +55,7 @@ type Client struct {
 	idleTimeout         time.Duration  // bounds silent headers/streams, not total reasoning time
 }
 
-func New(c config.Config, repoMap string, ts []tools.Tool, out provider.Output) *Client {
+func New(c config.Config, ts []tools.Tool, out provider.Output) *Client {
 	if out == nil {
 		out = discardOutput{}
 	}
@@ -66,7 +65,7 @@ func New(c config.Config, repoMap string, ts []tools.Tool, out provider.Output) 
 	if idle <= 0 {
 		idle = 120 * time.Second
 	}
-	x := &Client{out: out, model: c.Model, effort: c.Effort, rules: c.System, repoMap: repoMap, session: hex.EncodeToString(id), idleTimeout: idle, webAvailable: c.WebSearch, webActive: new(atomic.Bool)}
+	x := &Client{out: out, model: c.Model, effort: c.Effort, rules: c.System, session: hex.EncodeToString(id), idleTimeout: idle, webAvailable: c.WebSearch, webActive: new(atomic.Bool)}
 	x.webActive.Store(c.WebSearch)
 	for _, t := range ts {
 		schema := t.InputSchema
@@ -229,12 +228,7 @@ func (c *Client) SetContext(text string) { c.context = text }
 
 func (c *Client) SetRuntimeContext(text string) { c.runtimeContext = text }
 
-func (c *Client) instructions() string {
-	if c.repoMap == "" {
-		return c.rules
-	}
-	return c.rules + "\n\nRepo map (path: top-level symbols). Use it to go straight to the right file:\n" + c.repoMap
-}
+func (c *Client) instructions() string { return c.rules }
 
 // cacheKey is a hash of everything before the history. Same prompt and tools
 // = same key, so every session in a repo shares one warm cache.
@@ -328,19 +322,18 @@ func (c *Client) wireInput() []map[string]any {
 	return input
 }
 
+// Older saved sessions may carry a retired "map" field; it is ignored on load.
 type codexState struct {
 	Session string           `json:"session"`
-	Map     string           `json:"map"`
 	Input   []map[string]any `json:"input"`
 }
 
 func (c *Client) Save() ([]byte, error) {
-	return json.Marshal(codexState{c.session, c.repoMap, c.input})
+	return json.Marshal(codexState{c.session, c.input})
 }
 
-// Load restores the session's repo map, so the prompt stays byte-identical
-// and cached; rules still come from today's config (one cache miss after
-// you change them).
+// Load restores the session history; rules come from today's config (one
+// cache miss after you change them).
 func (c *Client) Load(b []byte) error {
 	var s codexState
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -354,9 +347,6 @@ func (c *Client) Load(b []byte) error {
 		}
 	}
 	c.session, c.input, c.runtimeContext = s.Session, s.Input, ""
-	if s.Map != "" {
-		c.repoMap = s.Map
-	}
 	return nil
 }
 

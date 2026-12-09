@@ -12,7 +12,7 @@ import (
 func TestCompactMemoryBudgetDefaultsAndExplicitOverrides(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	defaults, err := config.Load()
-	if err != nil || defaults.MemoryMaxTokens != 300 || defaults.SummaryMaxTokens != 2500 || defaults.MapCap != 0 {
+	if err != nil || defaults.MemoryMaxTokens != 300 || defaults.SummaryMaxTokens != 2500 {
 		t.Fatalf("compact defaults: %+v: %v", defaults, err)
 	}
 	for _, budget := range []int{0, 500, 4000, 12345} {

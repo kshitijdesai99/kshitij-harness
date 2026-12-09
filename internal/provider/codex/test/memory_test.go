@@ -16,7 +16,7 @@ import (
 // once, so later turns can tell it was already sent.
 func TestMemorySavedOnceBeforeUserMessage(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // not logged in: the step fails but keeps the user message
-	p := codex.New(config.Defaults, "", nil, nil)
+	p := codex.New(config.Defaults, nil, nil)
 	note := provider.MemoryHeader + "\n[memory #7] instruction css: Use plain CSS."
 	p.SetMemory(note)
 	p.Step(context.Background(), "style the button", nil)
@@ -39,7 +39,7 @@ func TestMemorySavedOnceBeforeUserMessage(t *testing.T) {
 	if len(texts) != 3 || texts[0] != note || texts[1] != "style the button" || texts[2] != "and the header" {
 		t.Fatalf("history: %q", texts)
 	}
-	resumed := codex.New(config.Defaults, "", nil, nil)
+	resumed := codex.New(config.Defaults, nil, nil)
 	if err := resumed.Load(saved); err != nil {
 		t.Fatal(err)
 	}

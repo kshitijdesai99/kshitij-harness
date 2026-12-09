@@ -28,7 +28,6 @@ func OpenTranscript(configDir, cwd, sessionID string) (*Transcript, error) {
 	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`).MatchString(sessionID) {
 		return nil, fmt.Errorf("invalid projection session ID")
 	}
-	migrate := configDir == ""
 	if configDir == "" {
 		configDir = os.Getenv("CLAUDE_CONFIG_DIR")
 		if configDir == "" {
@@ -62,11 +61,6 @@ func OpenTranscript(configDir, cwd, sessionID string) (*Transcript, error) {
 		return nil, err
 	}
 	f.Close()
-	if migrate {
-		if err := t.migrateLegacy(); err != nil {
-			return nil, err
-		}
-	}
 	return t, nil
 }
 
@@ -103,78 +97,6 @@ func projectionDir(config, project string, create bool) (int, error) {
 		}
 	}
 	return fd, nil
-}
-
-// migrateLegacy preserves existing projection identities and timestamps without
-// moving or deleting the private original. Never merge over a published stream.
-func (t *Transcript) migrateLegacy() error {
-	target, err := t.open()
-	if err != nil {
-		return err
-	}
-	defer target.Close()
-	if err := unix.Flock(int(target.Fd()), unix.LOCK_EX); err != nil {
-		return err
-	}
-	defer unix.Flock(int(target.Fd()), unix.LOCK_UN)
-	info, err := target.Stat()
-	if err != nil || info.Size() != 0 {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	legacy := filepath.Join(home, ".kh", "plugin-transcripts", "config")
-	project := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(t.cwd, "-")
-	dir, err := projectionDir(legacy, project, false)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer unix.Close(dir)
-	fd, err := unix.Openat(dir, t.sessionID+".jsonl", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	source := os.NewFile(uintptr(fd), "legacy projection")
-	defer source.Close()
-	info, err = source.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("unsafe legacy projection")
-	}
-	if err := unix.Flock(fd, unix.LOCK_SH); err != nil {
-		return err
-	}
-	defer unix.Flock(fd, unix.LOCK_UN)
-	data, err := io.ReadAll(io.LimitReader(source, 64*1024*1024+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > 64*1024*1024 || (len(data) > 0 && data[len(data)-1] != '\n') {
-		return fmt.Errorf("invalid legacy projection size or termination")
-	}
-	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		if line == "" && len(data) == 0 {
-			break
-		}
-		var rec struct {
-			Type, UUID, SessionID, Cwd string
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil || rec.UUID == "" || rec.SessionID != t.sessionID || rec.Cwd != t.cwd || (rec.Type != "user" && rec.Type != "assistant") {
-			return fmt.Errorf("invalid legacy projection record")
-		}
-	}
-	if n, err := target.Write(data); err != nil || n != len(data) {
-		_ = target.Truncate(0)
-		return fmt.Errorf("copy legacy projection: %w", io.ErrShortWrite)
-	}
-	return target.Sync()
 }
 
 func (t *Transcript) Path() string      { return t.path }

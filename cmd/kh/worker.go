@@ -16,7 +16,6 @@ import (
 	"kh/internal/memory"
 	"kh/internal/projectconfig"
 	"kh/internal/provider"
-	"kh/internal/repomap"
 	"kh/internal/session"
 	"kh/internal/terminal"
 	"kh/internal/tools"
@@ -245,8 +244,7 @@ func runWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegatio
 	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
 	chatConfig := cfg
 	chatConfig.System += runtimeInstructions(project, h.Directory, cfg.WebSearch)
-	repoMap := repomap.Build(".", cfg.MapCap)
-	p, err := backend.New(chatConfig, repoMap, exposed, ui)
+	p, err := backend.New(chatConfig, exposed, ui)
 	if err != nil {
 		return "", err
 	}

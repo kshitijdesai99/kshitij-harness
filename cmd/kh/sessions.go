@@ -27,7 +27,7 @@ func listSessions(cfg config.Config) {
 				c := cfg
 				c.Provider = saved.Provider
 				var p provider.Provider
-				p, err = backend.New(c, "", nil, nil)
+				p, err = backend.New(c, nil, nil)
 				if err == nil {
 					err = p.Load(saved.State)
 				}

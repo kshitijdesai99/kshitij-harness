@@ -93,7 +93,7 @@ func TestCompactBootstrapFreshResumeAndToollessCompaction(t *testing.T) {
 		t.Fatalf("wrapped invocation failed: %s", invocation)
 	}
 	out = run("/project diagnostics\n/compact\n", "-s", id)
-	if !strings.Contains(out, "bytes, not provider tokens") || !strings.Contains(out, "provider-owned saved context") || !strings.Contains(out, "context compacted and session saved") {
+	if !strings.Contains(out, "bytes, not provider tokens") || strings.Contains(out, "repo_map") || !strings.Contains(out, "context compacted and session saved") {
 		t.Fatal(out)
 	}
 	compaction := <-requests
@@ -132,7 +132,7 @@ func TestCompactBootstrapHostedWebActivation(t *testing.T) {
 			if enabled {
 				web = "true"
 			}
-			projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":`+web+`,"map_cap":0}`)
+			projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":`+web+`}`)
 			run := func(args ...string) {
 				t.Helper()
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -244,7 +244,7 @@ func TestCompactBootstrapHostedWebActivation(t *testing.T) {
 
 func TestCompactBootstrapMandatoryFloorDiagnostic(t *testing.T) {
 	binary, _ := newEcosystemProviderRequests(t, func(int) *projectCLICall { return nil })
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0,"memory_max_tokens":0}`)
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"memory_max_tokens":0}`)
 	mandatory := "MANDATORY-GUIDANCE-" + strings.Repeat("binding ", 3000)
 	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), "AGENTS.md"), mandatory)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -253,13 +253,13 @@ func TestCompactBootstrapMandatoryFloorDiagnostic(t *testing.T) {
 	cmd.Stdin = strings.NewReader("/project diagnostics\n")
 	cmd.Env = os.Environ()
 	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "mandatory instruction/map floor exceeds") || !strings.Contains(string(out), "preserved without dropping guidance") {
+	if err != nil || !strings.Contains(string(out), "mandatory instruction floor exceeds") || !strings.Contains(string(out), "preserved without dropping guidance") {
 		t.Fatalf("floor diagnostic: %s: %v", out, err)
 	}
 	if !strings.Contains(string(out), "Configured automatic memory budget: 0 bytes") || !strings.Contains(string(out), "legacy fallback: 16000 bytes; it does not disable recall") {
 		t.Fatalf("explicit zero fallback diagnostic: %s", out)
 	}
-	// Old provider-owned maps may survive a resume even with map_cap=0 now.
+	// Legacy saved maps are ignored on resume and never counted.
 	legacy, _ := json.Marshal(map[string]any{"session": "legacy-map", "map": strings.Repeat("saved-map ", 3000), "input": []any{}})
 	if err := session.Save("legacy-map", legacy); err != nil {
 		t.Fatal(err)
@@ -268,7 +268,7 @@ func TestCompactBootstrapMandatoryFloorDiagnostic(t *testing.T) {
 	cmd.Stdin = strings.NewReader("/project diagnostics\n")
 	cmd.Env = os.Environ()
 	out, err = cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "repo_map=unavailable (provider-owned saved context)") || !strings.Contains(string(out), "its bytes and total floor are unavailable here, not zero") {
-		t.Fatalf("saved map diagnostic misstates restored context: %s: %v", out, err)
+	if err != nil || strings.Contains(string(out), "repo_map") || !strings.Contains(string(out), "Known instruction floor") {
+		t.Fatalf("legacy map diagnostic: %s: %v", out, err)
 	}
 }

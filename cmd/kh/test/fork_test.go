@@ -158,8 +158,8 @@ func testForkOpensNewPaneToTheRight(t *testing.T, source string) {
 	if err != nil {
 		t.Fatalf("load fork session %q: %v", id, err)
 	}
-	// Provider Save normalizes JSON key ordering; compare the full state by
-	// value while checking the original file remains byte-for-byte unchanged.
+	// Provider Save drops the retired map and normalizes JSON key ordering.
+	// Compare the remaining state by value and ensure the original stays intact.
 	forkRecord, err := session.Decode(copied)
 	if err != nil || forkRecord.Identity == nil || forkRecord.Identity.Role != "main" || forkRecord.Identity.Name != "fork" || forkRecord.Identity.Parent != "" {
 		t.Fatalf("fork identity: %+v: %v", forkRecord, err)
@@ -168,13 +168,14 @@ func testForkOpensNewPaneToTheRight(t *testing.T, source string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got, want any
+	var got, want map[string]any
 	if err := json.Unmarshal(forkRecord.State, &got); err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(originalRecord.State, &want); err != nil {
 		t.Fatal(err)
 	}
+	delete(want, "map")
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("session %q not copied: %s", id, copied)
 	}

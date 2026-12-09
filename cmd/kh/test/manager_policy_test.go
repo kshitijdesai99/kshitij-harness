@@ -15,16 +15,19 @@ import (
 )
 
 // Verify instruction delivery, not model compliance or a deterministic tool ban.
-func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
+func TestEcosystemRolePolicyRootResumeAndTransitions(t *testing.T) {
 	binary, requests := newEcosystemProviderRequests(t, func(step int) *projectCLICall {
-		if step == 2 { // Fresh root and resumed root finish; a worker promotes.
+		switch step {
+		case 2: // Fresh root and resumed root finish; a worker promotes.
 			return &projectCLICall{Name: "tool_invoke", Arguments: `{"name":"agents","arguments":{"action":"set_role","role":"manager"}}`}
+		case 3: // The promoted worker returns to its original role.
+			return &projectCLICall{Name: "tool_invoke", Arguments: `{"name":"agents","arguments":{"action":"set_role","role":"worker"}}`}
 		}
 		return nil
 	})
 	const customSystem = "CUSTOM-SYSTEM\n\nKeep my original instructions."
 	const workspaceRules = "# Binding guidance\n\nKeep all fixture whitespace and rules intact."
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"system":"CUSTOM-SYSTEM\n\nKeep my original instructions.","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"system":"CUSTOM-SYSTEM\n\nKeep my original instructions.","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false}`)
 	projectCLIWrite(t, "AGENTS.md", workspaceRules+"\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -57,6 +60,12 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 				"Capacity is ecosystem-wide; never bypass admission",
 				"Workers execute their scope and report conclusions, exact references, checks and uncertainty, not raw history or bulk source. They need not promote or delegate.",
 				"Workers report to their parent",
+				"Manager (Leader):", "Define objectives, standards and constraints", "Evaluate outcomes, decisions and gaps",
+				"Improve capabilities and processes and mistake-proof the system", "durable guardrails where appropriate and authorized",
+				"Worker:", "Execution: achieve the intended objective within the assigned scope and verify the result",
+				"Judgment: when instructions are incomplete, make sound independent decisions within scope, safety rules and approvals",
+				"escalate material ambiguity", "Learning: apply feedback to current and subsequent authorized work",
+				"do not persist feedback automatically", "Existing memory opt-in and explicit user authorization still apply",
 			} {
 				if !strings.Contains(request.Instructions, want) {
 					t.Errorf("%s instructions missing %q", label, want)
@@ -131,23 +140,42 @@ func TestEcosystemManagerPolicyRootResumeAndPromotion(t *testing.T) {
 	spawned := checkPolicy("spawned worker")
 	checkSnapshot(spawned, reservation.Agent, "worker")
 	promoted := checkPolicy("promoted manager")
-	// The snapshot is from message receipt; the promotion tool result below
-	// carries the newer role on this same-message continuation.
+	demoted := checkPolicy("demoted worker")
+	// The snapshot is from message receipt; each native result carries the
+	// newer role and reuses its startup guidance on the continuation.
 	checkSnapshot(promoted, reservation.Agent, "worker")
-	for _, request := range []projectCLIRequest{resumed, spawned, promoted} {
+	checkSnapshot(demoted, reservation.Agent, "worker")
+	for _, request := range []projectCLIRequest{resumed, spawned, promoted, demoted} {
 		if fresh.PromptCacheKey == "" || request.PromptCacheKey != fresh.PromptCacheKey || request.Instructions != fresh.Instructions {
 			t.Fatal("equivalent sessions/steps must share static instructions and cache key")
 		}
 	}
-	encoded, _ := json.Marshal(promoted.Input)
-	for _, want := range []string{`\"role\":\"manager\"`, "Manager role: hand any existing coding or execution task to workers before continuing", "routine tests, builds, installation and restart execution", "no workers are active or capacity is full", "Delegate substantial investigation and source/document exploration", "Once delegated, do not independently repeat broad exploration", "use concise worker conclusions and targeted follow-ups first", "Initial scoping and narrow reads for specific missing evidence, conflicts or verification remain allowed", "Workers return conclusions, exact references, checks and uncertainty, not raw history or bulk source"} {
-		if !strings.Contains(string(encoded), want) {
-			t.Errorf("promotion result missing %q: %s", want, encoded)
+	_, roles, _ := strings.Cut(fresh.Instructions, "\nManager (Leader):\n")
+	managerGuide, workerGuide, _ := strings.Cut(roles, "\nWorker:\n")
+	workerGuide, _, _ = strings.Cut(workerGuide, "\n\n")
+	checkTransition := func(request projectCLIRequest, callID string, role ecosystem.Role, guide string) {
+		t.Helper()
+		for _, item := range request.Input {
+			if item["type"] != "function_call_output" || item["call_id"] != callID {
+				continue
+			}
+			output, _ := item["output"].(string)
+			state, reminder, _ := strings.Cut(output, "\n\n")
+			var snapshot struct {
+				Self ecosystem.Agent `json:"self"`
+			}
+			if err := json.Unmarshal([]byte(state), &snapshot); err != nil || snapshot.Self.Role != role || reminder != guide {
+				t.Fatalf("%s: expected role %s and its startup guidance; output: %s", callID, role, output)
+			}
+			return
 		}
+		t.Fatalf("missing transition result for %s", callID)
 	}
+	checkTransition(promoted, "cli-call-2", ecosystem.Manager, "Manager (Leader):\n"+managerGuide)
+	checkTransition(demoted, "cli-call-3", ecosystem.Worker, "Worker:\n"+workerGuide)
 	worker, err := store.Get(ctx, reservation.Agent.ID)
-	if err != nil || worker.Role != ecosystem.Manager {
-		t.Fatalf("promotion not applied: %+v: %v", worker, err)
+	if err != nil || worker.Role != ecosystem.Worker {
+		t.Fatalf("demotion not applied: %+v: %v", worker, err)
 	}
 	// The same operation through the CLI remains a pure JSON snapshot, without
 	// the native tool's instruction reminder or tool-result snapshot suffix.

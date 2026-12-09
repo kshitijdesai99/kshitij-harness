@@ -68,7 +68,7 @@ func TestCompactStreamErrorsAreDiagnosticAndPreserveHistory(t *testing.T) {
 func TestCompactForwardsRetryNoticeWithoutSummaryLeak(t *testing.T) {
 	mockCodex(t, "")
 	out := &compactProgressOutput{retryOutput: &retryOutput{}}
-	p := codex.New(config.Defaults, "", nil, out)
+	p := codex.New(config.Defaults, nil, out)
 	compactState(t, p)
 	attempts := 0
 	http.DefaultClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
@@ -102,7 +102,7 @@ func TestCompactRetryNoticeBeforeCancellationPreservesHistory(t *testing.T) {
 	out := &retryOutput{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := codex.New(config.Defaults, "", nil, &cancelNoticeOutput{retryOutput: out, cancel: cancel})
+	p := codex.New(config.Defaults, nil, &cancelNoticeOutput{retryOutput: out, cancel: cancel})
 	before := compactState(t, p)
 	http.DefaultClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
 		return retryResponse(200, ""), nil // recoverable disconnect before any text

@@ -87,7 +87,7 @@ func TestToolImageOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumed := codex.New(config.Defaults, "", nil, nil)
+	resumed := codex.New(config.Defaults, nil, nil)
 	if err := resumed.Load(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestToolImageOutputsSurviveFailedStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertToolImageOutputs(t, toolImageInput(t, saved), results)
-			resumed := codex.New(config.Defaults, "", nil, nil)
+			resumed := codex.New(config.Defaults, nil, nil)
 			if err := resumed.Load(saved); err != nil {
 				t.Fatal(err)
 			}

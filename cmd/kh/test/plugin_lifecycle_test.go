@@ -26,7 +26,7 @@ func TestPluginLifecycleCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false}`)
 	plugin := filepath.Join(cwd, ".agents", "plugins", "atlas-notes")
 	projectCLIWrite(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), `{"name":"atlas-notes"}`)
 	projectCLIWrite(t, filepath.Join(cwd, ".agents", "settings.json"), `{"enabledPlugins":{"atlas-notes":true,"beacon":true}}`)
@@ -80,9 +80,6 @@ func TestPluginLifecycleCLI(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("discovery executed hooks")
-	}
-	if _, err := os.Stat(filepath.Join(home, ".kh", "plugin-transcripts")); !os.IsNotExist(err) {
-		t.Fatal("discovery created projection")
 	}
 	for _, id := range ids {
 		if out, err := run("", "plugins", "trust", id); err != nil {

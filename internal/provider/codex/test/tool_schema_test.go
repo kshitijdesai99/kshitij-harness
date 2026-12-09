@@ -41,7 +41,7 @@ func TestWebPromptMentionsCurlOnlyWithBashCapability(t *testing.T) {
 			})
 			cfg := config.Defaults
 			cfg.System, cfg.WebSearch = "WEB_SYSTEM_SENTINEL", tc.web
-			p := codex.New(cfg, "", tc.tools, nil)
+			p := codex.New(cfg, tc.tools, nil)
 			if _, err := p.Step(context.Background(), "question", nil); err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestFunctionSchemaPreservesExternalSchema(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(completeEvent)), Header: make(http.Header)}, nil
 	})
-	p := codex.New(config.Defaults, "", []tools.Tool{{Name: "mcp__server__tool", InputSchema: schema, Params: map[string]any{"wrong": true}, Required: []string{"wrong"}}}, nil)
+	p := codex.New(config.Defaults, []tools.Tool{{Name: "mcp__server__tool", InputSchema: schema, Params: map[string]any{"wrong": true}, Required: []string{"wrong"}}}, nil)
 	if _, err := p.Step(context.Background(), "test", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestFunctionSchemaKeepsAlternativeEditFormatsOptional(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(completeEvent)), Header: make(http.Header)}, nil
 	})
-	p := codex.New(config.Defaults, "", []tools.Tool{tools.Edit}, nil)
+	p := codex.New(config.Defaults, []tools.Tool{tools.Edit}, nil)
 	if _, err := p.Step(context.Background(), "test", nil); err != nil {
 		t.Fatal(err)
 	}

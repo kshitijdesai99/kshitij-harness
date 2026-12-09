@@ -21,7 +21,7 @@ func TestLiveDescendantsIdleTmux(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".kh"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), []byte(`{"memory_model":"off","memory_hybrid":false,"map_cap":0}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), []byte(`{"memory_model":"off","memory_hybrid":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

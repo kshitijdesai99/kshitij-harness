@@ -264,7 +264,7 @@ func TestProjectConfigCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), fmt.Sprintf(`{"auto":%t,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`, auto))
+		projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), fmt.Sprintf(`{"auto":%t,"memory_model":"off","memory_hybrid":false,"web_search":false}`, auto))
 		return home, cwd
 	}
 	run := func(t *testing.T, home, cwd, proxy, input string, args ...string) string {

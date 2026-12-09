@@ -47,11 +47,16 @@ The normal workflow leaves `workflow` empty. The explicit `push_verified` workfl
 
 ## Human as CEO, main agent as manager
 
-Keep direction and important choices with the human. Every current manager, including promoted descendants, plans, allocates execution to workers, coordinates their work, assesses evidence, resolves conflicts, and presents verified outcomes. Managers assign implementation and integration edits, routine tests, builds, installation and restart execution to workers, rather than performing that execution themselves. Finished workers do not transfer execution back to the manager: retain or reassign a worker or spawn another scoped worker. At full capacity, retain orchestration and wait, inspect or stop work before retrying; do not fall back to executing the task.
+Keep direction and important choices with the human. Each agent follows its current role:
+
+- **Manager (Leader):** Define objectives, standards and constraints before delegating. Evaluate outcomes, decisions and gaps against those standards; assess evidence, resolve conflicts and report verified outcomes. Improve capabilities and processes by turning feedback and recurring mistakes into durable safeguards where appropriate and authorized, such as regression tests or clearer review checks.
+- **Worker:** Execute to achieve the intended objective within scope, then verify the result. When instructions are incomplete, use independent judgment within scope, safety rules and approvals; escalate material ambiguity rather than guessing or expanding scope. Apply feedback to current and subsequent authorized work to avoid repeating mistakes, without automatically persisting it.
+
+Neither role changes approval requirements or [memory opt-in and save rules](learning-hooks.md#current-behavior). Every current manager, including promoted descendants, coordinates delegated work. Managers assign implementation and integration edits, routine tests, builds, installation and restart execution to workers, rather than performing that execution themselves. Finished workers do not transfer execution back to the manager: retain or reassign a worker or spawn another scoped worker. At full capacity, retain orchestration and wait, inspect or stop work before retrying; do not fall back to executing the task.
 
 Managers delegate substantial investigation and source/document exploration. Once delegated, do not independently repeat broad exploration; use concise worker conclusions and targeted follow-ups first. Managers may answer ordinary informational questions directly, do initial scoping, and make narrow reads for specific missing evidence, conflicts or verification. Not every reply requires a worker. Workers execute their assigned scope, including integration and checks, and return conclusions, exact references, checks and uncertainty, not raw history or bulk source; they need not promote or delegate. On promotion, hand existing coding or execution tasks to workers before continuing. Do not switch roles to bypass delegation or become a worker while managing live descendants.
 
-These role-conditional duties are supplied in universal runtime instructions to new and resumed roots and descendants, even with a custom system prompt. Successful native-tool promotion also returns a short manager reminder; CLI `set_role` keeps its JSON snapshot output. This is operating policy, not a hard tool prohibition: it does not add a deterministic scheduler or automatic runtime delegation. A useful request is:
+The same role guidance is supplied in runtime instructions to new and resumed roots and descendants, including task-fresh assignments, even with a custom system prompt. Successful native-tool `set_role` calls repeat the destination role's guidance on the same turn; CLI `set_role` keeps its JSON snapshot output. This is operating guidance, not a change to permissions or runtime enforcement. A useful request is:
 
 > Split this change into independent tasks, delegate implementation and review, integrate the results, and report what you verified. Ask me only for decisions you cannot make safely.
 
@@ -87,6 +92,7 @@ The harness provides tools and visibility; the agent remains responsible for cho
 | 2026-11-05 | Added bounded versioned handoffs, explicit fresh-task assignment and opt-in compatible idle-worker reuse without parent history or automatic memory copying. | Current change |
 | 2026-11-06 | Added bounded direct-child result publications and a live parent-terminal observer, without transcript sharing, historical replay or automatic model-context injection. | Current change |
 | 2026-11-06 | Paired each visible result with its immutable original task through a presentation-only API, keeping coordination APIs conclusion-only. | Current change |
+| 2026-12-09 | Defined manager and worker responsibilities and reused their runtime guidance on promotion and demotion. | Working tree |
 
 ## Inspect
 
@@ -113,3 +119,11 @@ The harness provides tools and visibility; the agent remains responsible for cho
 - Rationale: Audit assignments against conclusions without extra navigation, model turns or private context exposure. Keep immutable explicit tasks separate from the conclusion-only coordination APIs; never reconstruct missing originals.
 - Affected: Result storage, presentation-only DisplayResultsAfter, parent observer and terminal paired renderer; current behavior and evolution above.
 - Verification / outstanding: Final `KH_AUTO_REBUILD=0 go test ./... -count=1` passed on 2026-11-06. Focused terminal/PTY tests (28.579s), completion-observer/startup-banner CLI tests (5.382s), ecosystem store tests (0.435s) and preview build passed. Manual visual inspection remains unrun; external review is paused and incomplete.
+
+
+## 2026-12-09 — Reuse manager and worker guidance across startup and role changes
+
+- Status: implemented
+- Rationale: Define the responsibilities that make delegation effective: managers set standards, evaluate decisions and turn recurring mistakes into authorized safeguards; workers verify outcomes, use bounded judgment and apply feedback without automatic persistence. Reuse the role text on native transitions so the new role is clear immediately without changing approval, delegation, memory or CLI contracts.
+- Affected: cmd/kh/ecosystem.go, cmd/kh/agents.go, cmd/kh/test/manager_policy_test.go, cmd/kh/test/warm_worker_test.go, and the role section above.
+- Verification / outstanding: Targeted role-delivery, warm-worker, tool and ecosystem tests passed; formatting, whitespace and new documentation anchors checked. The fork fixture now checks that provider normalization drops only the retired repository-map field while leaving the original session unchanged; its targeted rerun passed. Role tests establish instruction delivery, not model compliance.

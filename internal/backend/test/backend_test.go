@@ -21,7 +21,7 @@ func TestFactoryRejectsUnknownBackend(t *testing.T) {
 	for _, model := range []string{config.Defaults.Model, "future-model-name"} {
 		c := config.Defaults
 		c.Provider, c.Model = "not-installed", model
-		if _, err := backend.New(c, "", nil, nil); err == nil {
+		if _, err := backend.New(c, nil, nil); err == nil {
 			t.Fatalf("unknown backend accepted with model %q", model)
 		}
 	}
@@ -33,7 +33,7 @@ func TestFactoryRejectsUnknownBackend(t *testing.T) {
 func TestFactoryDoesNotInferBackendFromModelName(t *testing.T) {
 	c := config.Defaults
 	c.Model = "future-model-name"
-	p, err := backend.New(c, "", nil, nil)
+	p, err := backend.New(c, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func factoryInstructions(t *testing.T, c config.Config, ts []tools.Tool) string 
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\"}\n\n"))}, nil
 	})}
 	t.Cleanup(func() { http.DefaultClient = old })
-	p, err := backend.New(c, "", ts, nil)
+	p, err := backend.New(c, ts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

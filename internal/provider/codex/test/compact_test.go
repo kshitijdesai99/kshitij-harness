@@ -42,7 +42,7 @@ func TestCompactSummarizesWithoutToolsAndResumes(t *testing.T) {
 	var output strings.Builder
 	cfg := config.Defaults
 	cfg.System += "\nUse the agents tool and curl for operational work."
-	p := codex.New(cfg, "", []tools.Tool{tools.Edit, {Name: "agents"}, {Name: "bash"}}, terminal.Renderer{Out: &output, Err: &output})
+	p := codex.New(cfg, []tools.Tool{tools.Edit, {Name: "agents"}, {Name: "bash"}}, terminal.Renderer{Out: &output, Err: &output})
 	before := compactState(t, p)
 	p.SetMemory("EPHEMERAL_MEMORY")
 	p.AttachImage("STAGED_IMAGE")
@@ -88,7 +88,7 @@ func TestCompactSummarizesWithoutToolsAndResumes(t *testing.T) {
 	if output.Len() != 0 {
 		t.Fatalf("summary streamed into chat: %q", output.String())
 	}
-	resumed := codex.New(config.Defaults, "", nil, nil)
+	resumed := codex.New(config.Defaults, nil, nil)
 	if err := resumed.Load(after); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestCompactFailurePreservesHistory(t *testing.T) {
 }
 
 func TestCompactEmptyHistory(t *testing.T) {
-	p := codex.New(config.Defaults, "", nil, nil)
+	p := codex.New(config.Defaults, nil, nil)
 	before, _ := p.Save()
 	if err := p.Compact(context.Background()); err == nil {
 		t.Fatal("empty history accepted")

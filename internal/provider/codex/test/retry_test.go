@@ -157,7 +157,7 @@ func TestRetryTransportAndUndisplayedStreamFailures(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			mockCodex(t, "")
 			out := &retryOutput{}
-			p := codex.New(config.Defaults, "", nil, out)
+			p := codex.New(config.Defaults, nil, out)
 			attempts := 0
 			http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 				attempts++
@@ -243,7 +243,7 @@ func TestRetryDoesNotRepeatDisplayedReplyOrAction(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			mockCodex(t, "")
 			out := &retryOutput{}
-			p := codex.New(config.Defaults, "", nil, out)
+			p := codex.New(config.Defaults, nil, out)
 			attempts := 0
 			http.DefaultClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
 				attempts++
@@ -310,7 +310,7 @@ func TestRetryIdleTimeoutRecoversHeadersAndBody(t *testing.T) {
 			mockCodex(t, "")
 			cfg := config.Defaults
 			cfg.ModelIdleTimeoutSec = 1
-			p := codex.New(cfg, "", nil, nil)
+			p := codex.New(cfg, nil, nil)
 			attempts := 0
 			http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 				attempts++
@@ -338,7 +338,7 @@ func TestRetryIdleTimeoutResetsOnBytes(t *testing.T) {
 	mockCodex(t, "")
 	cfg := config.Defaults
 	cfg.ModelIdleTimeoutSec = 1
-	p := codex.New(cfg, "", nil, nil)
+	p := codex.New(cfg, nil, nil)
 	attempts := 0
 	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		attempts++
@@ -377,7 +377,7 @@ func TestRetryIdleTimeoutAfterDisplayedReplyDoesNotReplay(t *testing.T) {
 	cfg := config.Defaults
 	cfg.ModelIdleTimeoutSec = 1
 	out := &retryOutput{}
-	p := codex.New(cfg, "", nil, out)
+	p := codex.New(cfg, nil, out)
 	attempts := 0
 	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		attempts++
@@ -503,7 +503,7 @@ func TestRetryBoundsTricklingHTTPDiagnosticBodies(t *testing.T) {
 			mockCodex(t, "")
 			cfg := config.Defaults
 			cfg.ModelIdleTimeoutSec = 1
-			p := codex.New(cfg, "", nil, nil)
+			p := codex.New(cfg, nil, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			attempts := 0

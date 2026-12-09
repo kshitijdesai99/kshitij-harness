@@ -95,7 +95,7 @@ func TestMCPOAuthCLI(t *testing.T) {
 	base = server.URL
 
 	home, cwd, bin := t.TempDir(), t.TempDir(), t.TempDir()
-	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false}`)
 	projectCLIWrite(t, filepath.Join(cwd, ".mcp.json"), fmt.Sprintf(`{"mcpServers":{"oauth-fixture":{"url":%q}}}`, base+"/mcp"))
 	marker := filepath.Join(home, "browser-opened")
 	failMarker := filepath.Join(home, "browser-fail")

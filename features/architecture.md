@@ -22,7 +22,6 @@ Use this map to find the owning package; linked feature pages explain behavior a
 | [`internal/mcp`](../internal/mcp/) | Trusted external MCP connections and protocol calls | [Project configuration](project-configuration.md) |
 | [`internal/projectconfig`](../internal/projectconfig/) | Filesystem configuration discovery, validated assignment foundations and capability references | [Project configuration](project-configuration.md) |
 | [`internal/provider`](../internal/provider/) | Provider contract and protocol adapters | [Provider state](provider-state.md), [connection recovery](connection-recovery.md) |
-| [`internal/repomap`](../internal/repomap/) | Repository context generation | [Repository map](repository-map.md) |
 | [`internal/session`](../internal/session/) | Saved session files and state | [Saved sessions](saved-sessions.md) |
 | [`internal/terminal`](../internal/terminal/) | Input, rendering, and terminal feedback | [Input](input.md), [Markdown](markdown.md), [feedback](terminal-feedback.md) |
 | [`internal/tools`](../internal/tools/) | Tool implementations, approvals, and filesystem safety | [Shell](shell.md), [editing](editing.md), [write approvals](write-approvals.md) |
@@ -57,7 +56,7 @@ The [provider contract](../internal/provider/provider.go) owns protocol state, s
 
 ## Presentation and context
 
-[Markdown rendering](markdown.md) owns whole-reply presentation; [terminal feedback](terminal-feedback.md) and [turn metrics](turn-metrics.md) expose runtime signals. [Repository maps](repository-map.md) provide optional initial project context. [Keyword recall](keyword-recall.md) and optional [hybrid retrieval](hybrid-retrieval.md) select bounded memory context; details load on demand.
+[Markdown rendering](markdown.md) owns whole-reply presentation; [terminal feedback](terminal-feedback.md) and [turn metrics](turn-metrics.md) expose runtime signals. [Keyword recall](keyword-recall.md) and optional [hybrid retrieval](hybrid-retrieval.md) select bounded memory context; details load on demand.
 
 Conversation history, [durable knowledge](knowledge-store.md), and [project configuration](project-configuration.md) are separate. Retrieved notes, project capabilities, and [procedure assets](procedure-loading.md) are reference data, not execution authority. The application owns MCP startup trust and per-call approval; tools and external servers operate subject to OS permissions, without kh filesystem confinement.
 

@@ -14,7 +14,7 @@ import (
 
 // New is the only backend-selection point. New models within a backend use
 // Config.Model; a different API needs a new adapter, not changes to the loop.
-func New(c config.Config, repoMap string, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
+func New(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
 	if parent := os.Getenv("KH_PARENT"); parent != "" {
 		for _, tool := range ts {
 			if tool.Name == "agents" {
@@ -25,7 +25,7 @@ func New(c config.Config, repoMap string, ts []tools.Tool, out provider.Output) 
 	}
 	switch c.Provider {
 	case "codex":
-		return codex.New(c, repoMap, ts, out), nil
+		return codex.New(c, ts, out), nil
 	default:
 		return nil, fmt.Errorf("unsupported provider %q", c.Provider)
 	}

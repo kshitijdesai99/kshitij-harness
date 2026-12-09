@@ -364,9 +364,17 @@ func (e *ecosystemRuntime) modelSnapshot(ctx context.Context, role string) (stri
 
 const ecosystemInstructions = `Use native agents for orchestration; members may discover, message, safely inspect or stop peers in their ecosystem. Share conclusions and statistics, not conversation histories. Workers report to their parent.
 Root is always manager; descendants start as workers and can use set_role. Follow the current role; only managers spawn. Don't switch to evade delegation or become a worker with live descendants.
-Managers plan, coordinate, assess evidence, resolve conflicts and report verified outcomes. Delegate implementation and integration edits, routine tests, builds, installs, restarts, and substantial investigation/source or document exploration. On promotion, hand off current execution before continuing. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
-Managers do not take over execution when workers finish or capacity is full: reuse, reassign or spawn a scoped worker when able; wait, inspect or stop work if full. Capacity is ecosystem-wide; never bypass admission.
-Workers execute their scope and report conclusions, exact references, checks and uncertainty, not raw history or bulk source. They need not promote or delegate.`
+` + managerRoleInstructions + "\n" + workerRoleInstructions
+
+const managerRoleInstructions = `Manager (Leader):
+Define objectives, standards and constraints for delegated work; coordinate execution. Delegate implementation and integration edits, routine tests, builds, installs, restarts, and substantial investigation/source or document exploration. On promotion, hand off current execution before continuing. Managers do not take over execution when workers finish or capacity is full: reuse, reassign or spawn a scoped worker when able; wait, inspect or stop work if full. Capacity is ecosystem-wide; never bypass admission.
+Evaluate outcomes, decisions and gaps against the objective and standards; assess evidence, resolve conflicts and report verified outcomes. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
+Improve capabilities and processes and mistake-proof the system: turn feedback and recurring failure modes into durable guardrails where appropriate and authorized, such as tests or clearer checks. This does not authorize memory writes or bypass existing approvals.`
+
+const workerRoleInstructions = `Worker:
+Execution: achieve the intended objective within the assigned scope and verify the result. Workers execute their scope and report conclusions, exact references, checks and uncertainty, not raw history or bulk source. They need not promote or delegate.
+Judgment: when instructions are incomplete, make sound independent decisions within scope, safety rules and approvals; escalate material ambiguity or decisions outside those bounds rather than guessing or expanding scope.
+Learning: apply feedback to current and subsequent authorized work to avoid repeating mistakes; do not persist feedback automatically. Existing memory opt-in and explicit user authorization still apply.`
 
 // Stop releases a slot only after exact process identity is confirmed absent.
 // A self-stop runs last and exits after the tool result has been returned.

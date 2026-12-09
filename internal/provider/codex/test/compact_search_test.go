@@ -16,7 +16,7 @@ func TestCompactHostedSearchHistoryKeepsSchemaButDisablesTools(t *testing.T) {
 	mockCodex(t, "")
 	cfg := config.Defaults
 	cfg.WebSearch = false
-	p := codex.New(cfg, "", []tools.Tool{tools.Edit, {Name: "agents"}, {Name: "bash"}}, nil)
+	p := codex.New(cfg, []tools.Tool{tools.Edit, {Name: "agents"}, {Name: "bash"}}, nil)
 	before := compactState(t, p)
 	var state map[string]any
 	if err := json.Unmarshal(before, &state); err != nil {

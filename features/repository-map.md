@@ -1,24 +1,9 @@
-# Repository map
+# Repository map (retired)
 
-Offer bounded initial project context so the model can locate relevant files.
+Introduced **2026-09-28** · commit `0c70fd0`. Off by default from 2026-09-29. Removed **2026-12-09**.
 
-Introduced 2026-09-28 · commit `0c70fd0`.
+kh no longer builds a repository map (Git filenames plus top-level Go symbols) for the system prompt, and the `map_cap` setting is gone. Existing `map_cap` entries in configuration are ignored. Saved sessions that stored a map still resume; the stored map is dropped on load.
 
-## Current behavior
-
-Opt in through `map_cap`, whose default is `0` (off). The map supplies Git filenames and top-level Go symbols, not a full code index. Outside Git projects there is no map. Normal default operation inspects files on demand instead of enlarging the system prompt.
-
-## Evolution
-
-| Date | Change | Commit |
-|---|---|---|
-| 2026-09-28 | Added a capped repository map to initial context; initially enabled by default. | `0c70fd0` |
-| 2026-09-28 | Removed the non-Git directory-walk fallback. | `6c5ea3e` |
-| 2026-09-29 | Changed the default `map_cap` to `0`, favoring on-demand inspection. | `14dd3e6` |
-
-## Inspect
-
-- [Map implementation](../internal/repomap/repomap.go), [configuration](../internal/config/config.go), and [map tests](../internal/repomap/test/self_test.go).
-- [Presentation and context architecture](architecture.md#presentation-and-context).
+The model locates relevant files on demand through [shell commands](shell.md) and targeted reads, as default operation already did.
 
 [Feature index](README.md)

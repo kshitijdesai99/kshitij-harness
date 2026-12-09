@@ -71,7 +71,7 @@ func TestMemoryOriginOnlyHostInsertionAndResume(t *testing.T) {
 		}
 	}
 	saved := memoryState(t, p)
-	q := codex.New(config.Defaults, "", nil, nil)
+	q := codex.New(config.Defaults, nil, nil)
 	if err := q.Load(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestMemoryOriginLoadFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			header, _ := json.Marshal(provider.MemoryHeader)
 			item := strings.ReplaceAll(tc.item, "HEADER", string(header[1:len(header)-1]))
-			p := codex.New(config.Defaults, "", nil, nil)
+			p := codex.New(config.Defaults, nil, nil)
 			if err := p.Load([]byte(`{"input":[` + item + `]}`)); err != nil {
 				t.Fatal(err)
 			}
@@ -208,7 +208,7 @@ func TestMemoryOriginFailedPartialRepliesDropped(t *testing.T) {
 			if input := contextInput(t, p); len(input) != 2 || input[0]["kh_memory"] != true || input[1]["role"] != "user" {
 				t.Fatalf("partial history retained or origin lost: %v", input)
 			}
-			q := codex.New(config.Defaults, "", nil, nil)
+			q := codex.New(config.Defaults, nil, nil)
 			if err := q.Load(memoryState(t, p)); err != nil {
 				t.Fatal(err)
 			}

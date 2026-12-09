@@ -27,7 +27,7 @@ func TestStreamFlushesCompletedAndFailedReplies(t *testing.T) {
 			mockCodex(t, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"**partial\"}\n\n"+ending)
 			var text strings.Builder
 			out := &boundaryOutput{Renderer: terminal.Renderer{Out: &text, Err: &text}}
-			p := codex.New(config.Defaults, "", nil, out)
+			p := codex.New(config.Defaults, nil, out)
 			_, _ = p.Step(context.Background(), "hello", nil)
 			if out.boundaries != 1 || text.String() != "**partial\n" {
 				t.Fatalf("boundaries=%d text=%q", out.boundaries, text.String())
@@ -40,7 +40,7 @@ func TestCancelledStreamFlushesPartialReply(t *testing.T) {
 	mockCodex(t, "")
 	var text strings.Builder
 	out := &boundaryOutput{Renderer: terminal.Renderer{Out: &text, Err: &text}}
-	p := codex.New(config.Defaults, "", nil, out)
+	p := codex.New(config.Defaults, nil, out)
 	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		resp := retryResponse(200, "")
 		partial := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
@@ -59,7 +59,7 @@ func TestCancelledStreamFlushesPartialReply(t *testing.T) {
 }
 
 func TestReplayFlushesAssistantMessageBoundaries(t *testing.T) {
-	p := codex.New(config.Defaults, "", nil, nil)
+	p := codex.New(config.Defaults, nil, nil)
 	if err := p.Load([]byte(`{"input":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"first"},{"type":"output_text","text":"part"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"second"}]}]}`)); err != nil {
 		t.Fatal(err)
 	}

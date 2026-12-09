@@ -119,7 +119,7 @@ func TestLocalMemoryHookExtraction(t *testing.T) {
 		if c.MemoryModel != "" && c.MemoryModel != "off" {
 			c.Model = c.MemoryModel
 		}
-		return backend.New(c, "", nil, out)
+		return backend.New(c, nil, out)
 	}
 	s := open(t)
 	l := learn.New(s, repo, "test", m, 10000)

@@ -25,7 +25,6 @@ type Config struct {
 	ModelIdleTimeoutSec int          `json:"model_idle_timeout_sec"` // model connection silence; <=0 uses 120s
 	TimeoutSec          int          `json:"timeout_sec"`            // per bash command
 	OutputCap           int          `json:"output_cap"`             // bytes of command output sent to the model
-	MapCap              int          `json:"map_cap"`                // bytes of repo map in the system prompt; 0 = off
 	Safe                []string     `json:"safe"`                   // commands (or "cmd sub") that run without asking
 	Auto                bool         `json:"auto"`                   // automatically approve command execution
 	MemoryModel         string       `json:"memory_model"`           // opt-in background memory model; "" = chat model, "off" = disabled
@@ -61,7 +60,6 @@ var Defaults = Config{
 	ModelIdleTimeoutSec: 120,
 	TimeoutSec:          30, // short, so a runaway command fails fast and the model retries narrower
 	OutputCap:           20000,
-	MapCap:              0, // off by default: inspect files on demand rather than enlarging the system prompt
 	Safe: []string{
 		"rg", "grep", "cat", "head", "tail", "ls", "wc", "sed", "find", "pwd", "file", "tree", "echo", "printf",
 		"git status", "git diff", "git log", "git show",

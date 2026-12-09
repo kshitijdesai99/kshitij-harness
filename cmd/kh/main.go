@@ -21,7 +21,6 @@ import (
 	"kh/internal/memory"
 	"kh/internal/projectconfig"
 	"kh/internal/provider"
-	"kh/internal/repomap"
 	"kh/internal/session"
 	"kh/internal/terminal"
 	"kh/internal/tools"
@@ -318,14 +317,12 @@ func main() {
 	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
 	chatConfig := cfg
 	chatConfig.System += runtimeInstructions(project, cwd, cfg.WebSearch)
-	repoMap := repomap.Build(".", cfg.MapCap)
-	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, repoMap, exposed, len(ts))
-	bootstrap.resumed = resuming
+	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, exposed, len(ts))
 	ui.Notice(bootstrap.awareness())
 	if warning := bootstrap.warning(); warning != "" {
 		ui.Warning(warning)
 	}
-	p, err := backend.New(chatConfig, repoMap, exposed, ui)
+	p, err := backend.New(chatConfig, exposed, ui)
 	exit(err)
 	if cfg.WebSearch {
 		var ok bool

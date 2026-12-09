@@ -31,7 +31,7 @@ type warmCLIFixture struct {
 func newWarmCLIFixture(t *testing.T, idleSeconds int) *warmCLIFixture {
 	t.Helper()
 	cli := newEcosystemCLI(t)
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh/config.json"), fmt.Sprintf(`{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0,"agents":{"max_live":5,"idle_timeout_sec":%d}}`, idleSeconds))
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh/config.json"), fmt.Sprintf(`{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"agents":{"max_live":5,"idle_timeout_sec":%d}}`, idleSeconds))
 	pane := cli.console("root", "main")
 	pid, err := strconv.Atoi(cli.runTmux("display-message", "-p", "-t", pane, "#{@kh_peer_input}"))
 	if err != nil {
@@ -233,7 +233,7 @@ func TestWarmWorkerDeniedPushAndStructuredKeepRejected(t *testing.T) {
 
 func TestWarmWorkerFreshHistoryGuidanceAndDelegatedInput(t *testing.T) {
 	f := newWarmCLIFixture(t, 30)
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh/config.json"), `{"system":"CUSTOM-SYSTEM","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0,"agents":{"max_live":5,"idle_timeout_sec":30}}`)
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh/config.json"), `{"system":"CUSTOM-SYSTEM","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"agents":{"max_live":5,"idle_timeout_sec":30}}`)
 	proxy, requests := projectCLIProxyScript(t, os.Getenv("HOME"), func(int) *projectCLICall { return nil })
 	for key, value := range map[string]string{"KH_PROVIDER": "codex", "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "ALL_PROXY": "", "NO_PROXY": "", "SSL_CERT_FILE": projectCLIProxyCA(os.Getenv("HOME"), proxy), "SSL_CERT_DIR": filepath.Dir(projectCLIProxyCA(os.Getenv("HOME"), proxy)), "GODEBUG": "x509sslcertoverrideplatform=1"} {
 		t.Setenv(key, value)
@@ -279,6 +279,12 @@ func TestWarmWorkerFreshHistoryGuidanceAndDelegatedInput(t *testing.T) {
 	second, next := f.waitTask(t, first.Address, 2)
 	request2 := receive()
 	assertMemoryPolicy(t, request2)
+	for _, request := range []projectCLIRequest{request1, request2} {
+		if !strings.Contains(request.Instructions, "Worker:\nExecution: achieve the intended objective") ||
+			!strings.Contains(request.Instructions, "Learning: apply feedback to current and subsequent authorized work") {
+			t.Fatal("task-fresh worker lacked worker role guidance")
+		}
+	}
 	if second.Process != first.Process || next.Lease.ID == status.Lease.ID {
 		t.Fatal("warm task did not retain process with fresh task identity")
 	}

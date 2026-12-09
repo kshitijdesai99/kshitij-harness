@@ -29,7 +29,7 @@ func TestConnectorCLI(t *testing.T) {
 	for _, kind := range []string{"connected", "mixed", "failed", "declined", "resource-only", "zero-tools", "empty"} {
 		t.Run(kind, func(t *testing.T) {
 			home, cwd := t.TempDir(), t.TempDir()
-			projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), fmt.Sprintf(`{"auto":%t,"memory_model":"off","web_search":false,"map_cap":0}`, kind != "declined"))
+			projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), fmt.Sprintf(`{"auto":%t,"memory_model":"off","web_search":false}`, kind != "declined"))
 			servers := map[string]any{}
 			markers := map[string]string{}
 			if kind == "connected" || kind == "mixed" || kind == "declined" {

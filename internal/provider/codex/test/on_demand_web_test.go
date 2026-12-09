@@ -16,7 +16,7 @@ import (
 func TestOnDemandWebActivationSnapshotsCacheAndHistory(t *testing.T) {
 	mockCodex(t, completeEvent)
 	cfg := config.Defaults
-	p := codex.New(cfg, "", []tools.Tool{tools.Edit}, nil)
+	p := codex.New(cfg, []tools.Tool{tools.Edit}, nil)
 	p.DeferWebSearch()
 	type request struct {
 		Tools []map[string]any
@@ -59,7 +59,7 @@ func TestOnDemandWebActivationSnapshotsCacheAndHistory(t *testing.T) {
 	}
 	// Deferred resumes retain required schema whenever hosted history exists.
 	state := []byte(`{"session":"historical","input":[{"type":"web_search_call","id":"old","status":"completed","action":{"type":"search","query":"prior"}}]}`)
-	q := codex.New(cfg, "", nil, nil)
+	q := codex.New(cfg, nil, nil)
 	q.DeferWebSearch()
 	if err := q.Load(state); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestOnDemandWebActivationSnapshotsCacheAndHistory(t *testing.T) {
 		t.Fatal("missing historical hosted schema")
 	}
 	cfg.WebSearch = false
-	disabled := codex.New(cfg, "", nil, nil)
+	disabled := codex.New(cfg, nil, nil)
 	if err := disabled.EnableWebSearch(); err == nil {
 		t.Fatal("enabled disabled setting")
 	}
@@ -90,7 +90,7 @@ func TestOnDemandWebActivationSnapshotsCacheAndHistory(t *testing.T) {
 
 func TestOnDemandWebActivationChangesOnlyNextRequest(t *testing.T) {
 	mockCodex(t, completeEvent)
-	p := codex.New(config.Defaults, "", nil, nil)
+	p := codex.New(config.Defaults, nil, nil)
 	p.DeferWebSearch()
 	count := 0
 	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {

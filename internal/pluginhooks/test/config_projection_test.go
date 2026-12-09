@@ -2,10 +2,8 @@ package pluginhooks_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +53,7 @@ func TestProjectionPreservesClaudeRuntimeConfig(t *testing.T) {
 			if _, overridden := r.Environment(in, "")["CLAUDE_CONFIG_DIR"]; overridden {
 				t.Fatal("runtime config overridden")
 			}
-			// Like Cogit's detached side recorder, the second process inherits the
+			// Like a detached side recorder, the second process inherits the
 			// hook environment and scans projects by session ID rather than input path.
 			h := hook(`read line; /bin/sh -c 'root=${CLAUDE_CONFIG_DIR:-$HOME/.claude}; test -f "$root/auth-sentinel" || exit 11; found=0; for p in "$root"/projects/*/"$CLAUDE_SESSION_ID.jsonl"; do test ! -f "$p" || found=1; done; test "$found" = 1' || exit $?; printf '%s' '{"additionalContext":"auth-and-transcript-ok"}'`)
 			got := r.Run(context.Background(), []projectconfig.Hook{h}, in)
@@ -108,73 +106,6 @@ func TestProjectionNamespaceDoesNotTouchNativeData(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0755 {
 			t.Fatalf("shared permissions changed: %v %v", info, err)
 		}
-	}
-}
-
-func TestProjectionMigratesPrivateHistoryWithoutRewriting(t *testing.T) {
-	home, cwd := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "runtime"))
-	project := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(cwd, "-")
-	legacy := filepath.Join(home, ".kh", "plugin-transcripts", "config", "projects", project, "session.jsonl")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := json.Marshal(map[string]any{"type": "user", "uuid": "stable-id", "sessionId": "session", "cwd": cwd, "timestamp": "2026-11-07T00:00:00Z", "message": map[string]string{"role": "user", "content": "previous question"}})
-	data = append(data, '\n')
-	if err := os.WriteFile(legacy, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	tr, err := pluginhooks.OpenTranscript("", cwd, "session")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(tr.Path())
-	if err != nil || string(got) != string(data) {
-		t.Fatalf("migration changed history: %s %v", got, err)
-	}
-	if err := tr.AppendAssistant("reply", "new reply", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := os.ReadFile(tr.Path())
-	if _, err := pluginhooks.OpenTranscript("", cwd, "session"); err != nil {
-		t.Fatal(err)
-	}
-	after, _ := os.ReadFile(tr.Path())
-	original, _ := os.ReadFile(legacy)
-	if string(before) != string(after) || string(original) != string(data) {
-		t.Fatal("reopen overwrote projection or legacy source")
-	}
-}
-
-func TestProjectionRejectsUnsafeLegacyHistory(t *testing.T) {
-	for _, kind := range []string{"symlink", "wrong-session", "partial"} {
-		t.Run(kind, func(t *testing.T) {
-			home, cwd := t.TempDir(), t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("CLAUDE_CONFIG_DIR", "")
-			project := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(cwd, "-")
-			legacy := filepath.Join(home, ".kh", "plugin-transcripts", "config", "projects", project, "session.jsonl")
-			if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if kind == "symlink" {
-				if err := os.Symlink(filepath.Join(home, "outside"), legacy); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				data := "{\"type\":\"user\",\"uuid\":\"id\",\"sessionId\":\"other\"}\n"
-				if kind == "partial" {
-					data = "{\"type\":\"user\"}"
-				}
-				if err := os.WriteFile(legacy, []byte(data), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := pluginhooks.OpenTranscript("", cwd, "session"); err == nil {
-				t.Fatal("accepted unsafe legacy projection")
-			}
-		})
 	}
 }
 

@@ -81,7 +81,7 @@ func TestRoutineTurnHasNoBackgroundRequestsAndExplicitRememberStillWorks(t *test
 
 func TestMemoryPolicyCustomSystemFreshResumeAndPostCompaction(t *testing.T) {
 	binary, requests := newEcosystemProviderRequests(t, func(int) *projectCLICall { return nil })
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"system":"CUSTOM-SYSTEM","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"system":"CUSTOM-SYSTEM","auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false}`)
 	run := func(input string, args ...string) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

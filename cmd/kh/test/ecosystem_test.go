@@ -339,7 +339,7 @@ func newEcosystemProviderRequests(t *testing.T, script func(int) *projectCLICall
 	}
 	isolateCLIFixture(t)
 	home := os.Getenv("HOME")
-	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"map_cap":0}`)
+	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false}`)
 	proxy, requests := projectCLIProxyScript(t, home, script)
 	for key, value := range map[string]string{
 		"KH_AUTO_REBUILD": "0", "KH_AUTO": "", "KH_PROVIDER": "codex", "KH_MODEL": "", "KH_EFFORT": "",

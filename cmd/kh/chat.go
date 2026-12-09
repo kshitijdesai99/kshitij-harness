@@ -304,7 +304,7 @@ func hookModel(cfg config.Config) learn.Model {
 		if cfg.MemoryModel != "" && cfg.MemoryModel != "off" {
 			c.Model = cfg.MemoryModel
 		}
-		return backend.New(c, "", nil, out)
+		return backend.New(c, nil, out)
 	}
 }
 
