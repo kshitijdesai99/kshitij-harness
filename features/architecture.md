@@ -24,7 +24,8 @@ Use this map to find the owning package; linked feature pages explain behavior a
 | [`internal/provider`](../internal/provider/) | Provider contract and protocol adapters | [Provider state](provider-state.md), [connection recovery](connection-recovery.md) |
 | [`internal/session`](../internal/session/) | Saved session files and state | [Saved sessions](saved-sessions.md) |
 | [`internal/terminal`](../internal/terminal/) | Input, rendering, and terminal feedback | [Input](input.md), [Markdown](markdown.md), [feedback](terminal-feedback.md) |
-| [`internal/tools`](../internal/tools/) | Tool implementations, approvals, and filesystem safety | [Shell](shell.md), [editing](editing.md), [write approvals](write-approvals.md) |
+| [`internal/tools`](../internal/tools/) | Tool implementations, approvals, native image generation, delegation, and filesystem safety | [Shell](shell.md), [editing](editing.md), [images](images.md), [write approvals](write-approvals.md) |
+| [`internal/webui`](../internal/webui/) & [`web`](../web/) | Embedded HTTP/SSE server and React + Vite browser UI | [Web UI](web-ui.md) |
 
 ## Application and turn loop
 
@@ -50,7 +51,7 @@ Each agent retains its own provider conversation. Shared first-line task summari
 
 ## Provider-owned history
 
-The [provider contract](../internal/provider/provider.go) owns protocol state, save/load, replay, settings, and usage metrics. The [backend selector](../internal/backend/backend.go) currently implements only Codex; an interface is not multiple working providers.
+The [provider contract](../internal/provider/provider.go) owns protocol state, save/load, replay, settings, native image generation (`ImageGenerator`), and usage metrics. The [backend selector](../internal/backend/backend.go) supports **OpenAI / Codex** (`codex`) and **Antigravity** (`antigravity` / `agy`), with live model catalog discovery and in-place provider switching in the [Web UI](web-ui.md).
 
 [Provider state](provider-state.md) defines failed-step cleanup. [Saved sessions](saved-sessions.md) persist conversations; [steering](steering.md) controls active turns; [compaction](compaction.md) summarizes working context.
 

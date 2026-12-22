@@ -23,7 +23,7 @@ func assertCompactToolSchemas(t *testing.T, request projectCLIRequest) {
 		name, _ := tool["name"].(string)
 		names[name] = true
 	}
-	want := []string{"tool_registry", "tool_invoke", "bash", "edit", "agents", "workspace"}
+	want := []string{"tool_registry", "tool_invoke", "bash", "edit", "delegate", "agents", "workspace", "view_image", "generate_image"}
 	if len(names) != len(want) {
 		t.Fatalf("provider must expose compact core + registry facade only: %v", names)
 	}
@@ -64,7 +64,7 @@ func TestCompactBootstrapFreshResumeAndToollessCompaction(t *testing.T) {
 		return string(out)
 	}
 	out := run("", "-p", "fresh compact bootstrap")
-	if !strings.Contains(out, "6 tool wrappers") || !strings.Contains(out, "capabilities on demand") {
+	if !strings.Contains(out, "9 tool wrappers") || !strings.Contains(out, "capabilities on demand") {
 		t.Fatal(out)
 	}
 	first, afterDirect := <-requests, <-requests
@@ -155,7 +155,7 @@ func TestCompactBootstrapHostedWebActivation(t *testing.T) {
 				select {
 				case request := <-requests:
 					assertCompactToolSchemas(t, request)
-					base := 6
+					base := 9
 					want := base
 					if hosted {
 						want++

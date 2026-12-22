@@ -40,7 +40,7 @@ Shared guides: [Architecture](architecture.md) · [Development](development.md) 
 
 | Feature | Introduced | What followed |
 |---|---|---|
-| [Native agents](native-agents.md) | 2026-09-29 | Recursive roles, bounded handoffs, explicit task-fresh assignment and safe coordination |
+| [Native agents](native-agents.md) | 2026-09-29 | Recursive roles, bounded handoffs, task-fresh reuse, headless Unix-socket workers, and non-blocking `delegate` |
 | [Worker lifecycle and policy](worker-lifecycle.md) | 2026-09-29 | Opt-in idle-worker reuse, fenced task leases, retirement and shared live-agent cap |
 | [External coding CLIs](external-clis.md) | 2026-09-28 | Documented coordination through shell tools |
 
@@ -81,7 +81,8 @@ Shared guides: [Architecture](architecture.md) · [Development](development.md) 
 | [Markdown and math](markdown.md) | 2026-10-05 | Distinct commentary/stats, unified tool styling, correct hyphen wrapping |
 | [Terminal feedback](terminal-feedback.md) | 2026-10-01 | Activity indicators, commentary, peer colors, URLs, live descendant counts and roles |
 | [Turn metrics](turn-metrics.md) | 2026-09-28 | Thinking/context metrics, corrected TTFT and assignment phase timings |
-| [Images](images.md) | 2026-09-30 | Encoding cleanup and local image-viewing tool |
+| [Images](images.md) | 2026-09-30 | Visual input (`view_image`), clipboard attachments, and native provider image generation (`generate_image`) |
+| [Web UI](web-ui.md) | 2026-12-22 | Embedded single-binary browser workspace (`kh ui`), multi-provider switching, nested worker sessions, and Memory/Stats/Config views |
 | [Visual companion](visual-companion.md) | 2026-10-29 | Root-session marimo ownership survives worker exit; external artifacts and shared cache |
 
 ## Reliability and updates

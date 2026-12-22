@@ -47,14 +47,23 @@ func (c *Client) Compact(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The backend needs a matching hosted-search declaration to accept prior
-	// web_search_call items. Retain only that schema, never operational tools;
-	// tool_choice=none still prohibits any new tool execution.
+	// The backend needs matching hosted tool declarations to accept prior
+	// web_search_call or image_generation_call items. Retain only those schemas,
+	// never operational tools; tool_choice=none still prohibits any new execution.
+	hasWeb, hasImg := false, false
 	for _, item := range copy.input {
 		if item["type"] == "web_search_call" {
-			copy.tools = []map[string]any{{"type": "web_search"}}
-			break
+			hasWeb = true
 		}
+		if item["type"] == "image_generation_call" {
+			hasImg = true
+		}
+	}
+	if hasWeb {
+		copy.tools = append(copy.tools, map[string]any{"type": "web_search"})
+	}
+	if hasImg {
+		copy.tools = append(copy.tools, map[string]any{"type": "image_generation"})
 	}
 	out := &summaryOutput{notice: c.out.Notice, progress: func() { provider.Progress(c.out, "compacting context") }}
 	copy.out = out

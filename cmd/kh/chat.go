@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sync"
@@ -23,6 +24,45 @@ import (
 	"kh/internal/tools"
 )
 
+type chatInput interface {
+	LinesChan() <-chan string
+	Held() []string
+	Stdout() io.Writer
+	Stderr() io.Writer
+}
+
+type chatPresenter interface {
+	provider.Output
+	Warning(string)
+	Statistics(string)
+	AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool)
+	StartActivity(phase string)
+	SetActivity(phase string)
+	StopActivity()
+}
+
+type terminalChatInput struct{ *terminal.Console }
+
+func (t terminalChatInput) LinesChan() <-chan string { return t.Console.Lines }
+
+type terminalChatPresenter struct{ terminal.Renderer }
+
+func (t terminalChatPresenter) StartActivity(phase string) {
+	if t.Activity != nil {
+		t.Activity.Start(phase)
+	}
+}
+func (t terminalChatPresenter) SetActivity(phase string) {
+	if t.Activity != nil {
+		t.Activity.Set(phase)
+	}
+}
+func (t terminalChatPresenter) StopActivity() {
+	if t.Activity != nil {
+		t.Activity.Stop()
+	}
+}
+
 // chat owns the application lifecycle for one session. Its model is an
 // interface; adapter selection and CLI flags stay in main.
 type chat struct {
@@ -36,8 +76,8 @@ type chat struct {
 	memoryActive      bool // applied pipeline, distinct from persisted opt-in after startup failure
 	budget            memory.Budget
 	learn             *learn.Learner // nil when automatic memory is off
-	input             *terminal.Console
-	ui                terminal.Renderer
+	input             chatInput
+	ui                chatPresenter
 	tools             []tools.Tool
 	bootstrap         bootstrapDiagnostic
 	logicalCall       func(provider.Call) (provider.Call, bool) // evidence only; never rewrites provider/archive history
@@ -50,16 +90,18 @@ type chat struct {
 	forkState         []byte // last completed conversation; never read a streaming model
 	forkModel         string
 	forkEffort        string
+	onTurnEvent       func(provider.Event)
+	onTurnStats       func(provider.Stats, time.Duration)
+	onMemoryRecall    func(bytes int, summary, diagnostic string)
+	noSignalCancel    bool
 
 	lastMemoryDiagnostic string // last retrieval only; no query or note bodies
 	lastMemoryBytes      int
 }
 
 func (c *chat) turn(ctx context.Context, msg string) error {
-	if c.ui.Activity != nil {
-		c.ui.Activity.Start("working")
-		defer c.ui.Activity.Stop()
-	}
+	c.ui.StartActivity("working")
+	defer c.ui.StopActivity()
 	setAgentState("busy")
 	defer setAgentState("waiting")
 	// Flags hold until the file changes. A different backend starts a new
@@ -83,7 +125,11 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 	if err := c.snapshotFork(); err != nil {
 		return err
 	}
-	tctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	tctx := ctx
+	stop := func() {}
+	if !c.noSignalCancel {
+		tctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+	}
 	defer stop()
 	start := time.Now()
 	c.showMemory()
@@ -145,15 +191,17 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			relevant, trace, err := c.memory.RecallWithTrace(ctx, c.repo, query, seen, c.budget)
 			elapsed := time.Since(retrievalStart).Round(time.Millisecond)
 			c.lastMemoryDiagnostic = fmt.Sprintf("%s (%s)", trace.Diagnostic(err), elapsed)
+			summaryText := fmt.Sprintf("%s (%s)", trace.Summary(err), elapsed)
 			if err != nil {
-				c.ui.Warning(fmt.Sprintf("%s (%s)", trace.Summary(err), elapsed))
-			} else {
-				c.ui.Notice(fmt.Sprintf("%s (%s)", trace.Summary(nil), elapsed))
-			}
-			if err != nil {
+				c.ui.Warning(summaryText)
 				return fmt.Errorf("retrieve memory: %w", err)
 			}
 			c.lastMemoryBytes = len(relevant)
+			if c.onMemoryRecall != nil {
+				c.onMemoryRecall(len(relevant), summaryText, c.lastMemoryDiagnostic)
+			} else {
+				c.ui.Notice(summaryText)
+			}
 			setter.SetMemory(relevant)
 		}
 		if actualUser && c.hooks != nil {
@@ -169,6 +217,9 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 				c.hooks.pending = ""
 			}
 		}
+		if c.onTurnEvent != nil {
+			c.onTurnEvent(provider.Event{Type: "user_message", Text: query})
+		}
 		if c.archive != nil {
 			source := "user"
 			if !messageOrigin.Eligible() {
@@ -181,7 +232,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 		return nil
 	}
 	var steps []learn.Step
-	runner := agent.Runner{Model: c.model, Tools: c.tools, Input: c.input.Lines,
+	runner := agent.Runner{Model: c.model, Tools: c.tools, Input: c.input.LinesChan(),
 		Held: c.input.Held, Notice: c.ui.Notice, BeforeMessage: beforeMessage,
 		Completed: func(ctx context.Context, active bool) (bool, error) {
 			if c.hooks == nil || !origin.Eligible() {
@@ -215,6 +266,11 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			return true, nil
 		},
 		AfterTools: func(calls []provider.Call, results []provider.Result) error {
+			if c.onTurnEvent != nil {
+				for _, r := range results {
+					c.onTurnEvent(provider.Event{Type: "tool_result", CallID: r.ID, Text: r.Output, IsError: r.IsError})
+				}
+			}
 			if c.archive == nil || len(results) == 0 {
 				return nil
 			}
@@ -246,9 +302,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			}
 		}
 	}
-	if c.ui.Activity != nil {
-		runner.Activity = c.ui.Activity.Set
-	}
+	runner.Activity = c.ui.SetActivity
 	// Allocate once before this actual turn; retries retain the same publication.
 	publicationID := session.New()
 	err := runner.Run(tctx, msg)
@@ -279,11 +333,13 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 	}
 	c.showMemory()
 	if s := c.model.Stats(); s.Attempts > 0 {
-		c.ui.Statistics(turnStatistics(s, time.Since(start), c.learn != nil))
+		elapsed := time.Since(start)
+		c.ui.Statistics(turnStatistics(s, elapsed, c.learn != nil))
+		if c.onTurnStats != nil {
+			c.onTurnStats(s, elapsed)
+		}
 	}
-	if c.ui.Activity != nil {
-		c.ui.Activity.Set("saving session")
-	}
+	c.ui.SetActivity("saving session")
 	var archiveErr error
 	if c.archive != nil {
 		archiveErr = c.archive.Err()
@@ -359,16 +415,22 @@ func (c *chat) compact(ctx context.Context) error {
 	if !ok {
 		return fmt.Errorf("this provider does not support compaction")
 	}
-	tctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	tctx := ctx
+	stop := func() {}
+	if !c.noSignalCancel {
+		tctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+	}
 	defer stop()
 	setAgentState("busy")
 	defer setAgentState("waiting")
 	started := time.Now()
-	if c.ui.Activity != nil {
-		c.ui.Activity.Start("compacting context")
-		defer c.ui.Activity.Stop()
+	c.ui.StartActivity("compacting context")
+	defer c.ui.StopActivity()
+	if c.noSignalCancel {
+		c.ui.Notice("(compacting context...)")
+	} else {
+		c.ui.Notice("(compacting context... Ctrl-C to cancel)")
 	}
-	c.ui.Notice("(compacting context... Ctrl-C to cancel)")
 	if err := compacter.Compact(tctx); err != nil {
 		if errors.Is(err, context.Canceled) || tctx.Err() == context.Canceled {
 			c.ui.Notice("(compaction cancelled; conversation unchanged)")
@@ -376,9 +438,7 @@ func (c *chat) compact(ctx context.Context) error {
 		}
 		return fmt.Errorf("failed; conversation unchanged: %w", err)
 	}
-	if c.ui.Activity != nil {
-		c.ui.Activity.Set("saving compacted context")
-	}
+	c.ui.SetActivity("saving compacted context")
 	if err := c.save(); err != nil {
 		return fmt.Errorf("context compacted, but session/checkpoint save failed: %w", err)
 	}

@@ -101,6 +101,62 @@ func Dir() string {
 	return filepath.Join(home, ".kh")
 }
 
+// Path returns the user's config.json path.
+func Path() string {
+	return filepath.Join(Dir(), "config.json")
+}
+
+// Validate checks configuration invariants before saving or applying.
+func (c Config) Validate() error {
+	if c.Agents.MaxLive < 1 {
+		return fmt.Errorf("agents.max_live must be at least 1 (including the root)")
+	}
+	if c.Agents.IdleTimeoutSec < 0 {
+		return fmt.Errorf("agents.idle_timeout_sec must be nonnegative")
+	}
+	if c.TimeoutSec <= 0 {
+		return fmt.Errorf("timeout_sec must be positive")
+	}
+	if c.OutputCap <= 0 {
+		return fmt.Errorf("output_cap must be positive")
+	}
+	return nil
+}
+
+// Save writes a complete validated Config atomically to ~/.kh/config.json.
+func Save(c Config) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(Dir(), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := Path()
+	f, err := os.CreateTemp(Dir(), ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(f.Name(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 // Load returns defaults, overridden by any fields set in the file. No file is fine.
 func Load() (Config, error) {
 	c := Defaults

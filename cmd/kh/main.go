@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -125,6 +126,9 @@ func main() {
 	}
 	if len(args) > 0 {
 		switch args[0] {
+		case "ui":
+			exit(runUICommand(ctx, cfg, fromFile, *resume, *id, args[1:]))
+			return
 		case "clipboard-paste":
 			if len(args) != 2 {
 				exit(fmt.Errorf("usage: kh clipboard-paste <tmux-pane>"))
@@ -205,6 +209,9 @@ func main() {
 			name = currentEcosystem.self.Name
 		}
 		saved.Identity = session.NewIdentity(os.Getenv("KH_PARENT"), name)
+		if parentSess := os.Getenv("KH_PARENT_SESSION_ID"); parentSess != "" && saved.Identity.Role == "subagent" {
+			_ = session.SaveParentSession(*id, parentSess)
+		}
 	}
 	if os.Getenv("TMUX") != "" && chatTerminal() {
 		exit(nameChatPane())
@@ -249,7 +256,18 @@ func main() {
 			}
 		}()
 	}
-	console := terminal.NewConsole(os.Stdin, os.Stdout, os.Stderr)
+	var stdin io.Reader = os.Stdin
+	if os.Getenv("KH_HEADLESS_WORKERS") == "1" && os.Getenv("TMUX") == "" && eco.self.ParentID != "" && interactive {
+		srv, pipeR, err := startHeadlessInputServer(eco.self.ID, eco.process)
+		exit(err)
+		eco.headlessInput = srv
+		defer func() {
+			eco.headlessInput = nil
+			srv.Close()
+		}()
+		stdin = pipeR
+	}
+	console := terminal.NewConsole(stdin, os.Stdout, os.Stderr)
 	defer console.Close()
 	stdout, stderr := console.Stdout(), console.Stderr()
 	ui := terminal.NewRenderer(stdout, stderr)
@@ -275,7 +293,22 @@ func main() {
 	visualManager, err := visual.New(visual.Options{Owner: visualRoot.Process})
 	exit(err)
 	defer visualManager.Close()
-	ts := []tools.Tool{tools.BashWithPolicy(cfg, console, policy), tools.EditWithOutput(ui.Action), tools.Memory(db, repoScope, owner), tools.ViewImage(ui.Action), agentTool(cfg, ui.Action, policy), tools.Visual(visualManager, cfg, console, policy)}
+	var imageGen provider.ImageGenerator
+	ts := []tools.Tool{
+		tools.BashWithPolicy(cfg, console, policy),
+		tools.EditWithOutput(ui.Action),
+		tools.Memory(db, repoScope, owner),
+		tools.ViewImage(ui.Action),
+		tools.GenerateImage(cwd, ui.Action, func(ctx context.Context, req provider.ImageGenRequest) (provider.ImageGenResult, error) {
+			if imageGen == nil {
+				return provider.ImageGenResult{}, fmt.Errorf("active provider does not support native image generation")
+			}
+			return imageGen.GenerateImage(ctx, req)
+		}),
+		delegateTool(cfg, ui.Action, policy),
+		agentTool(cfg, ui.Action, policy),
+		tools.Visual(visualManager, cfg, console, policy),
+	}
 	foundation, err := projectconfig.Resolve(ctx, cwd)
 	exit(err)
 	project := foundation.Config
@@ -324,6 +357,9 @@ func main() {
 	}
 	p, err := backend.New(chatConfig, exposed, ui)
 	exit(err)
+	if ig, ok := p.(provider.ImageGenerator); ok {
+		imageGen = ig
+	}
 	if cfg.WebSearch {
 		var ok bool
 		hostedWeb, ok = p.(provider.OnDemandWebSearch)
@@ -363,7 +399,7 @@ func main() {
 	}
 	exportModel(p, cfg.Provider)
 	c := chat{hooks: hooks, archive: archive, model: p, backend: cfg.Provider, id: *id, repo: repoScope, project: project, connectors: connectors, identity: saved.Identity,
-		memory: db, memoryActive: memoryActive, learn: learner, input: console, ui: ui, tools: dispatch, bootstrap: bootstrap, logicalCall: registry.LogicalCall, seen: fromFile, policy: policy,
+		memory: db, memoryActive: memoryActive, learn: learner, input: terminalChatInput{console}, ui: terminalChatPresenter{ui}, tools: dispatch, bootstrap: bootstrap, logicalCall: registry.LogicalCall, seen: fromFile, policy: policy,
 		budget: memory.Budget{SummaryChars: cfg.SummaryMaxTokens * 4, CriticalChars: cfg.CriticalMemoryChars(), TopInstructions: cfg.TopInstructions, TopGotchas: cfg.TopGotchas,
 			TopKnowledge: cfg.TopKnowledge, TotalChars: cfg.MemoryMaxTokens * 4}}
 	exit(c.snapshotFork())

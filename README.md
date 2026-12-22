@@ -2,9 +2,9 @@
 
 A lightweight coding harness with agent delegation and a database-backed memory architecture for continuous learning and relevant context retrieval.
 
-You set the direction; the main agent manages the work, delegates implementation and inspection to native tmux agents or external coding tools such as Claude Code, and coordinates verification of their results. Workers execute scoped tasks so routine implementation and inspection stay off the main chat's plate.
+You set the direction; the main agent manages the work, delegates implementation and inspection to native headless or tmux workers or external coding tools such as Claude Code, and coordinates verification of their results. Workers execute scoped tasks so routine implementation and inspection stay off the main chat's plate.
 
-kh provides chat, shell commands, file edits, shared memory, and agent coordination. The manager model is the working philosophy, not a guarantee of automatic delegation.
+kh provides both a terminal workflow and an embedded local browser workspace (`kh ui`), with OpenAI (Codex) and Antigravity (`agy`) providers, shell commands, file edits, native image generation & inspection, shared memory, and non-blocking agent delegation. The manager model is the working philosophy, not a guarantee of automatic delegation.
 
 Start with the [feature index](features/README.md) to see what exists, when it began, and what followed. Each feature page owns its operating instructions, limitations, development history, and source/test evidence.
 
@@ -12,19 +12,21 @@ Start with the [feature index](features/README.md) to see what exists, when it b
 
 ## Setup
 
-Requires Go 1.24+ and Unix with `/bin/bash`. Install tmux for interactive chat; one-shot tasks do not require it.
+Requires Go 1.24+ and Unix with `/bin/bash`. The embedded Web UI (`kh ui`) and headless workers require no tmux; install tmux only if you want tmux-backed terminal agent panes.
 
 From this checkout:
 
 ```bash
 go build -o kh ./cmd/kh
-./kh login codex                 # ChatGPT login; no API key
+./kh login codex                 # ChatGPT/Codex login; no API key
+./kh login antigravity           # optional: Google Antigravity (`agy`) login
 ```
 
 ## Use
 
 ```bash
-./kh                            # interactive chat
+./kh ui                         # embedded local Web UI (http://127.0.0.1:4820)
+./kh                            # interactive terminal chat
 ./kh "fix the failing tests"     # task, then stay in chat
 ./kh -p "fix the failing tests"  # headless task, then exit
 ./kh -r                         # resume this folder's latest session
@@ -32,7 +34,7 @@ go build -o kh ./cmd/kh
 ./kh -s SESSION_ID              # resume a specific session
 ```
 
-Run `./kh --help` for CLI options or `/help` in chat. See [input](features/input.md), [steering](features/steering.md), [images](features/images.md), and [compaction](features/compaction.md) for chat controls; [saved sessions](features/saved-sessions.md) and [tmux chats](features/tmux-chats.md) explain how to continue work.
+Run `./kh --help` for CLI options or `/help` in chat. See [Web UI](features/web-ui.md), [input](features/input.md), [steering](features/steering.md), [images](features/images.md), and [compaction](features/compaction.md) for chat controls; [saved sessions](features/saved-sessions.md) and [tmux chats](features/tmux-chats.md) explain how to continue work.
 
 ## Updates
 

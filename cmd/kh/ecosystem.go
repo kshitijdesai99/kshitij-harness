@@ -27,12 +27,18 @@ type ecosystemRuntime struct {
 	stopTitles    func()
 	stopResults   func()
 	resultSeq     int64
+	headlessInput *headlessInputServer
 }
 
 var currentEcosystem *ecosystemRuntime
 
 func ecosystemPane(ctx context.Context) ecosystem.PaneInfo {
 	if os.Getenv("TMUX") == "" {
+		if os.Getenv("KH_HEADLESS_WORKERS") == "1" {
+			if id := os.Getenv("KH_ECOSYSTEM_AGENT_ID"); id != "" {
+				return ecosystem.PaneInfo{SessionID: "headless", PaneID: headlessPaneID(id)}
+			}
+		}
 		return ecosystem.PaneInfo{}
 	}
 	pane, err := currentPane(ctx)
@@ -67,7 +73,7 @@ func (e *ecosystemRuntime) snapshot(ctx context.Context) (string, error) {
 	return string(b), err
 }
 func (e *ecosystemRuntime) publishPane(ctx context.Context) error {
-	if e.self.Pane.PaneID == "" {
+	if e.self.Pane.PaneID == "" || isHeadlessPane(e.self.Pane.PaneID) || os.Getenv("TMUX") == "" {
 		return nil
 	}
 	_, err := tmuxContext(ctx, "set-option", "-p", "-t", e.self.Pane.PaneID, "@kh_ecosystem", e.self.EcosystemID, ";",
@@ -103,6 +109,9 @@ func startEcosystem(ctx context.Context, cfg config.Config, conversation string,
 	pane := ecosystemPane(ctx)
 	if !chatTerminal() && os.Getenv("KH_ECOSYSTEM_TOKEN") == "" {
 		pane = ecosystem.PaneInfo{}
+	}
+	if os.Getenv("TMUX") == "" && os.Getenv("KH_HEADLESS_WORKERS") == "1" && pane.PaneID == "" {
+		pane = ecosystem.PaneInfo{SessionID: "headless", PaneID: headlessPanePrefix + "root"}
 	}
 	e := &ecosystemRuntime{store: store, process: process}
 	defer func() {
@@ -367,12 +376,14 @@ Root is always manager; descendants start as workers and can use set_role. Follo
 ` + managerRoleInstructions + "\n" + workerRoleInstructions
 
 const managerRoleInstructions = `Manager (Leader):
-Define objectives, standards and constraints for delegated work; coordinate execution. Delegate implementation and integration edits, routine tests, builds, installs, restarts, and substantial investigation/source or document exploration. On promotion, hand off current execution before continuing. Managers do not take over execution when workers finish or capacity is full: reuse, reassign or spawn a scoped worker when able; wait, inspect or stop work if full. Capacity is ecosystem-wide; never bypass admission.
-Evaluate outcomes, decisions and gaps against the objective and standards; assess evidence, resolve conflicts and report verified outcomes. Use agents wait instead of bash sleep polling loops to await worker completion. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
+Define objectives, standards and constraints for delegated work; coordinate execution. Delegate implementation and integration edits, routine tests, builds, installs, restarts, image/asset generation, and substantial investigation/source or document exploration. On promotion, hand off current execution before continuing. Managers do not take over execution when workers finish or capacity is full: reuse, reassign or spawn a scoped worker when able; inspect or stop work if full. Capacity is ecosystem-wide; never bypass admission.
+Prefer the direct delegate tool for asynchronous worker execution: once you delegate to one or more workers, do NOT block in agents wait or bash sleep loops — briefly tell the user what you delegated and end your turn immediately (or continue independent work). Workers run in the background, stop automatically when finished, and the harness will automatically wake you with their results when they finish.
+Evaluate outcomes, decisions and gaps against the objective and standards; assess evidence, resolve conflicts and report verified outcomes. Don't repeat delegated exploration; use concise conclusions and targeted follow-ups first. Direct answers to ordinary questions, initial scoping and narrow reads for missing evidence, conflicts or verification are allowed.
 Improve capabilities and processes and mistake-proof the system: turn feedback and recurring failure modes into durable guardrails where appropriate and authorized, such as tests or clearer checks. This does not authorize memory writes or bypass existing approvals.`
 
 const workerRoleInstructions = `Worker:
-Execution: achieve the intended objective within the assigned scope and verify the result. Workers execute their scope and report conclusions, exact references, checks and uncertainty, not raw history or bulk source. They need not promote or delegate.
+Execution: achieve the intended objective within the assigned scope and verify the result. Workers execute their scope and report conclusions, exact references, checks and uncertainty directly in their final reply — the harness automatically publishes and delivers your final reply to your parent when your turn finishes. Do NOT call agents send to report task completion (reserve agents send only for urgent mid-task escalation to a live peer). Workers need not promote or delegate.
+Efficiency: act directly with your first-class tools (bash, edit, view_image, generate_image, workspace, agents) without redundant discovery or environment probing. Do not run workspace inspect on the starting directory if its guidance was already loaded or empty; do not call workspace prepare unless writing .agents/decisions.md; do not invoke project_capability when no project capabilities exist.
 Judgment: when instructions are incomplete, make sound independent decisions within scope, safety rules and approvals; escalate material ambiguity or decisions outside those bounds rather than guessing or expanding scope.
 Learning: apply feedback to current and subsequent authorized work to avoid repeating mistakes; do not persist feedback automatically. Existing memory opt-in and explicit user authorization still apply.`
 

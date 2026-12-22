@@ -113,8 +113,20 @@ func (e *ecosystemRuntime) reuseTask(ctx context.Context, s workerSpawn, cfg con
 		if !status.Reusable {
 			continue
 		}
-		compatibility, err := tmuxContext(ctx, "display-message", "-p", "-t", a.Pane.PaneID, "#{@kh_worker_config}")
-		if err != nil || compatibility != workerCompatibility(s.handoff.Directory, cfg) {
+		var compatibility string
+		if isHeadlessPane(a.Pane.PaneID) {
+			meta, err := fetchHeadlessMeta(ctx, a)
+			if err != nil || !meta.TaskInput {
+				continue
+			}
+			compatibility = meta.WorkerConfig
+		} else {
+			compatibility, err = tmuxContext(ctx, "display-message", "-p", "-t", a.Pane.PaneID, "#{@kh_worker_config}")
+			if err != nil {
+				continue
+			}
+		}
+		if compatibility != workerCompatibility(s.handoff.Directory, cfg) {
 			continue
 		}
 		out, err := e.assignTask(ctx, []string{"assign", a.Address, mustJSON(s.handoff)}, cfg)
@@ -217,9 +229,21 @@ func (e *ecosystemRuntime) assignTask(ctx context.Context, args []string, cfg co
 	if err != nil {
 		return "", err
 	}
-	compatibility, err := tmuxContext(ctx, "display-message", "-p", "-t", a.Pane.PaneID, "#{@kh_worker_config}")
-	if err != nil {
-		return "", err
+	var compatibility string
+	if isHeadlessPane(a.Pane.PaneID) {
+		meta, err := fetchHeadlessMeta(ctx, a)
+		if err != nil {
+			return "", err
+		}
+		if !meta.TaskInput {
+			return "", fmt.Errorf("worker is not ready for task input")
+		}
+		compatibility = meta.WorkerConfig
+	} else {
+		compatibility, err = tmuxContext(ctx, "display-message", "-p", "-t", a.Pane.PaneID, "#{@kh_worker_config}")
+		if err != nil {
+			return "", err
+		}
 	}
 	if compatibility != workerCompatibility(h.Directory, cfg) {
 		return "", fmt.Errorf("worker configuration/directory differs; spawn a compatible worker")
@@ -250,6 +274,19 @@ func (e *ecosystemRuntime) assignTask(ctx context.Context, args []string, cfg co
 	return fmt.Sprintf("assigned fresh task %s to %s (generation %d)", lease.ID, a.Address, lease.Generation), nil
 }
 func (e *ecosystemRuntime) sendWorkerControl(ctx context.Context, a ecosystem.Agent, control terminal.TaskControl) error {
+	if isHeadlessPane(a.Pane.PaneID) {
+		meta, err := fetchHeadlessMeta(ctx, a)
+		if err != nil {
+			return err
+		}
+		if !meta.TaskInput {
+			return fmt.Errorf("worker is not ready for task input")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return postHeadlessJSON(context.WithoutCancel(ctx), a, "/control", control)
+	}
 	marker, err := tmuxContext(ctx, "display-message", "-p", "-t", a.Pane.PaneID, "#{@kh_task_input}")
 	if err != nil {
 		return err

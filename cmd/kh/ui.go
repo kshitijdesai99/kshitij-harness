@@ -1,0 +1,2714 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"kh/internal/backend"
+	"kh/internal/config"
+	"kh/internal/image"
+	"kh/internal/learn"
+	"kh/internal/memory"
+	"kh/internal/projectconfig"
+	"kh/internal/provider"
+	"kh/internal/provider/antigravity"
+	"kh/internal/session"
+	"kh/internal/tools"
+	"kh/internal/visual"
+	"kh/internal/webui"
+)
+
+func runUICommand(ctx context.Context, cfg, fromFile config.Config, resumeLatest bool, sessionID string, args []string) error {
+	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	addr := fs.String("addr", "", "listen address (default 127.0.0.1:4820, falling back to an available loopback port)")
+	noOpen := fs.Bool("no-open", false, "do not automatically open the browser")
+	uiResume := fs.Bool("r", resumeLatest, "resume the latest session")
+	uiSession := fs.String("s", sessionID, "resume a session by id")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *uiResume && *uiSession == "" {
+		latest, err := session.Latest()
+		if err == nil {
+			*uiSession = latest
+		}
+	}
+
+	// Headless UI-first mode: root and all spawned descendants run workers
+	// headlessly without requiring tmux.
+	_ = os.Setenv("KH_HEADLESS_WORKERS", "1")
+	_ = os.Unsetenv("TMUX")
+	_ = os.Unsetenv("TMUX_PANE")
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	app, err := newWebApp(ctx, cfg, fromFile, *uiSession)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+
+	ln, actualAddr, err := listenLoopback(*addr)
+	if err != nil {
+		return err
+	}
+	srv := webui.NewServer(app, app.broker)
+	httpServer := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	url := "http://" + actualAddr
+	fmt.Fprintf(os.Stderr, "kh UI listening at %s (workspace: %s)\n", url, app.cwd)
+	if !*noOpen {
+		openBrowser(url)
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+		return nil
+	case err := <-errCh:
+		return err
+	}
+}
+
+func listenLoopback(requested string) (net.Listener, string, error) {
+	if requested != "" {
+		ln, err := net.Listen("tcp", requested)
+		if err != nil {
+			return nil, "", fmt.Errorf("listen %s: %w", requested, err)
+		}
+		return ln, ln.Addr().String(), nil
+	}
+	if ln, err := net.Listen("tcp", "127.0.0.1:4820"); err == nil {
+		return ln, ln.Addr().String(), nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", fmt.Errorf("listen loopback: %w", err)
+	}
+	return ln, ln.Addr().String(), nil
+}
+
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "linux":
+		cmd = exec.Command("xdg-open", url)
+	default:
+		return
+	}
+	_ = cmd.Start()
+}
+
+type webApp struct {
+	mu            sync.Mutex
+	broker        *webui.Broker
+	baseCfg       config.Config
+	fromFile      config.Config
+	cwd           string
+	repoScope     string
+	owner         string
+	gitBranch     string
+	db            *memory.Store
+	eco           *ecosystemRuntime
+	visualManager *visual.Manager
+	foundation    projectconfig.FoundationSnapshot
+	session       *webChatSession
+	stopWorkers   func()
+	workers       []webui.WorkerInfo
+	catalogMu     sync.Mutex
+	catalogs      []provider.ProviderCatalog
+	catalogAt     time.Time
+}
+
+func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionID string) (*webApp, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	db, err := memory.Open(memory.Path())
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = db.Close()
+		}
+	}()
+
+	resuming := initialSessionID != ""
+	id := initialSessionID
+	if id == "" {
+		id = session.New()
+	}
+	eco, err := startEcosystem(ctx, cfg, id, resuming)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !ok {
+			_ = eco.store.Close()
+		}
+	}()
+
+	visualRoot, err := eco.store.Get(ctx, eco.self.EcosystemID)
+	if err != nil {
+		return nil, err
+	}
+	visualManager, err := visual.New(visual.Options{Owner: visualRoot.Process})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if !ok {
+			_ = visualManager.Close()
+		}
+	}()
+
+	foundation, err := projectconfig.Resolve(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+
+	app := &webApp{
+		broker:        webui.NewBroker(),
+		baseCfg:       cfg,
+		fromFile:      fromFile,
+		cwd:           cwd,
+		repoScope:     memory.RepoScope(cwd),
+		owner:         memory.Owner(cwd),
+		gitBranch:     detectGitBranch(cwd),
+		db:            db,
+		eco:           eco,
+		visualManager: visualManager,
+		foundation:    foundation,
+	}
+
+	sess, err := app.openSession(ctx, id, resuming)
+	if err != nil {
+		return nil, err
+	}
+	app.session = sess
+	if srv, srvErr := startHeadlessPeerReceiver(app.eco.self.ID, app.eco.process, app.DeliverPeerMessage); srvErr == nil {
+		app.eco.headlessInput = srv
+	}
+	if initialWorkers, err := app.ListWorkers(ctx); err == nil {
+		app.workers = initialWorkers
+	}
+	app.eco.stopResults = app.eco.startResults(ctx, app)
+	app.stopWorkers = app.startWorkerPoller(ctx)
+	// Warm OpenAI + Antigravity model catalogs asynchronously so the picker opens instantly.
+	go func() {
+		warmCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_ = app.ListModels(warmCtx, true)
+	}()
+	ok = true
+	return app, nil
+}
+
+func (a *webApp) Close() {
+	a.mu.Lock()
+	stopWorkers := a.stopWorkers
+	sess := a.session
+	a.session = nil
+	a.mu.Unlock()
+
+	if stopWorkers != nil {
+		stopWorkers()
+	}
+	if a.eco != nil && a.eco.headlessInput != nil {
+		a.eco.headlessInput.Close()
+		a.eco.headlessInput = nil
+	}
+	if a.eco != nil && a.eco.stopResults != nil {
+		a.eco.stopResults()
+	}
+	if sess != nil {
+		sess.Close()
+	}
+	if a.visualManager != nil {
+		_ = a.visualManager.Close()
+	}
+	if a.eco != nil && a.eco.store != nil {
+		_ = a.eco.store.Close()
+	}
+	if a.db != nil {
+		_ = a.db.Close()
+	}
+}
+
+// AgentTaskResult forwards asynchronous worker conclusions to the active manager
+// session without dumping worker transcripts into the main chat timeline.
+func (a *webApp) AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) {
+	a.publishSessions()
+	a.mu.Lock()
+	sess := a.session
+	a.mu.Unlock()
+	if sess != nil && sess.chat != nil && sess.chat.identity.Role != "subagent" {
+		sess.AgentTaskResult(name, taskID, task, conclusion, truncated)
+	}
+}
+
+// DeliverPeerMessage routes direct mid-task `agents send` messages addressed to
+// the root Web UI manager into the active manager session.
+func (a *webApp) DeliverPeerMessage(msg string) {
+	a.mu.Lock()
+	sess := a.session
+	a.mu.Unlock()
+	if sess != nil && sess.chat != nil && sess.chat.identity.Role != "subagent" {
+		sess.DeliverWorkerNotification(msg)
+	}
+}
+
+func (a *webApp) startWorkerPoller(ctx context.Context) func() {
+	pctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var lastJSON string
+		tick := time.NewTicker(1 * time.Second)
+		defer tick.Stop()
+		poll := func() {
+			workers, err := a.ListWorkers(pctx)
+			if err != nil {
+				return
+			}
+			b, _ := json.Marshal(workers)
+			cur := string(b)
+			if cur != lastJSON {
+				lastJSON = cur
+				a.mu.Lock()
+				a.workers = workers
+				a.mu.Unlock()
+				a.broker.Publish(webui.Event{Type: "workers", Data: workers})
+			}
+		}
+		poll()
+		for {
+			select {
+			case <-pctx.Done():
+				return
+			case <-tick.C:
+				poll()
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { cancel(); <-done }) }
+}
+
+func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*webChatSession, error) {
+	cfg := a.baseCfg
+	if latest, err := config.Load(); err == nil {
+		cfg.Auto = latest.Auto
+		cfg.MemoryHybrid = latest.MemoryHybrid
+		if !resuming && backend.Normalize(latest.Provider) == backend.Normalize(cfg.Provider) {
+			cfg.Model = latest.Model
+			cfg.Effort = latest.Effort
+		}
+	}
+	cfg.Provider = backend.Normalize(cfg.Provider)
+
+	var saved session.Record
+	if resuming {
+		b, err := session.Load(id)
+		if err != nil {
+			return nil, err
+		}
+		saved, err = session.Decode(b)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Provider = saved.Provider
+	} else {
+		saved.Identity = session.NewIdentity("", a.eco.self.Name)
+	}
+
+	ws := newWebChatSession(a.broker)
+	ws.cwd = a.cwd
+	ws.repo = a.repoScope
+	ws.gitBranch = a.gitBranch
+
+	memoryActive := startMemory(ctx, a.db, cfg, func(msg string) {
+		ws.Notice("(memory) " + msg)
+	})
+	var learner *learn.Learner
+	if cfg.MemoryModel != "off" && a.eco.self.ParentID == "" {
+		learner = learn.New(a.db, a.repoScope, a.owner, hookModel(cfg), cfg.SummaryMaxTokens*4)
+	}
+
+	var imageGen provider.ImageGenerator
+	policy := tools.NewApprovalPolicy(cfg.Auto)
+	ts := []tools.Tool{
+		tools.BashWithPolicy(cfg, ws, policy),
+		tools.EditWithOutput(ws.Action),
+		tools.Memory(a.db, a.repoScope, a.owner),
+		tools.ViewImage(ws.Action),
+		tools.GenerateImage(a.cwd, nil, func(ctx context.Context, req provider.ImageGenRequest) (provider.ImageGenResult, error) {
+			if imageGen == nil {
+				return provider.ImageGenResult{}, fmt.Errorf("active provider does not support native image generation")
+			}
+			return imageGen.GenerateImage(ctx, req)
+		}),
+		delegateTool(cfg, nil, policy),
+		agentTool(cfg, nil, policy),
+		tools.Visual(a.visualManager, cfg, ws, policy),
+	}
+	project := a.foundation.Config
+	ts = append(ts, project.Tools()...)
+
+	mcpTools, closeMCP, connectors, err := projectTools(ctx, project, ws, policy, func(string) {})
+	if err != nil {
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+	ts = append(ts, mcpTools...)
+
+	var hostedWeb provider.OnDemandWebSearch
+	if cfg.WebSearch {
+		ts = append(ts, tools.EnableWebSearch(func() error {
+			if hostedWeb == nil {
+				return fmt.Errorf("provider does not support on-demand web search")
+			}
+			return hostedWeb.EnableWebSearch()
+		}))
+	}
+
+	hooks, err := newPluginLifecycle(project, a.cwd, id, true, ws.Warning)
+	if err != nil {
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+	if hooks != nil {
+		if resuming {
+			hooks.input.Source = "resume"
+		}
+		hooks.pending = hooks.run(ctx, "SessionStart", "", "", nil, false)
+		ts = pluginTools(hooks, ts, ws, policy)
+	}
+
+	registry, err := tools.NewRegistry(ts)
+	if err != nil {
+		if hooks != nil {
+			hooks.end()
+		}
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+	exposed := registry.ToolsWithDirect(directCoreTools...)
+	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
+	chatConfig := cfg
+	chatConfig.System += runtimeInstructions(project, a.cwd, cfg.WebSearch)
+	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, exposed, len(ts))
+	if warning := bootstrap.warning(); warning != "" {
+		ws.Warning(warning)
+	}
+
+	p, err := backend.New(chatConfig, exposed, ws)
+	if err != nil {
+		if hooks != nil {
+			hooks.end()
+		}
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+	if ig, ok := p.(provider.ImageGenerator); ok {
+		imageGen = ig
+	}
+	if cfg.WebSearch {
+		var ok bool
+		hostedWeb, ok = p.(provider.OnDemandWebSearch)
+		if !ok {
+			if hooks != nil {
+				hooks.end()
+			}
+			closeMCP()
+			if learner != nil {
+				learner.Close(2 * time.Second)
+			}
+			return nil, fmt.Errorf("provider does not support on-demand web search")
+		}
+		hostedWeb.DeferWebSearch()
+	}
+
+	if resuming {
+		if err := p.Load(saved.State); err != nil {
+			if hooks != nil {
+				hooks.end()
+			}
+			closeMCP()
+			if learner != nil {
+				learner.Close(2 * time.Second)
+			}
+			return nil, err
+		}
+		ws.hydrateFromHistory(id, p)
+	}
+
+	archive, err := session.OpenArchive(id)
+	if err != nil {
+		if hooks != nil {
+			hooks.end()
+		}
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+	archiveOrigin := "new"
+	if resuming {
+		archiveOrigin = "resume"
+	}
+	if err := archive.Append(session.ArchiveRecord{Event: provider.Event{Type: "session_start"}, Origin: archiveOrigin}); err != nil {
+		_ = archive.Close()
+		if hooks != nil {
+			hooks.end()
+		}
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+	if observed, ok := p.(provider.EventObserver); ok {
+		observed.SetEventObserver(func(ev provider.Event) error {
+			ws.handleProviderEvent(ev)
+			return archive.Append(session.ArchiveRecord{Event: ev})
+		})
+	}
+	exportModel(p, cfg.Provider)
+
+	c := &chat{
+		hooks:          hooks,
+		archive:        archive,
+		model:          p,
+		backend:        cfg.Provider,
+		id:             id,
+		repo:           a.repoScope,
+		project:        project,
+		connectors:     connectors,
+		identity:       saved.Identity,
+		memory:         a.db,
+		memoryActive:   memoryActive,
+		learn:          learner,
+		input:          ws,
+		ui:             ws,
+		tools:          dispatch,
+		bootstrap:      bootstrap,
+		logicalCall:    registry.LogicalCall,
+		seen:           a.fromFile,
+		policy:         policy,
+		noSignalCancel: true,
+		onTurnEvent:    ws.handleTurnEvent,
+		onTurnStats:    ws.handleTurnStats,
+		onMemoryRecall: ws.handleMemoryRecall,
+		budget: memory.Budget{
+			SummaryChars:    cfg.SummaryMaxTokens * 4,
+			CriticalChars:   cfg.CriticalMemoryChars(),
+			TopInstructions: cfg.TopInstructions,
+			TopGotchas:      cfg.TopGotchas,
+			TopKnowledge:    cfg.TopKnowledge,
+			TotalChars:      cfg.MemoryMaxTokens * 4,
+		},
+	}
+	if err := c.snapshotFork(); err != nil {
+		_ = archive.Close()
+		if hooks != nil {
+			hooks.end()
+		}
+		closeMCP()
+		if learner != nil {
+			learner.Close(2 * time.Second)
+		}
+		return nil, err
+	}
+
+	ws.chat = c
+	ws.closeMCP = closeMCP
+	ws.exposedTools = exposed
+	ws.chatConfig = chatConfig
+	ws.hostedWebSlot = &hostedWeb
+	ws.imageGenSlot = &imageGen
+	ws.sessionTitle = session.LoadMeta(id).Title
+	ws.titleRequested = ws.sessionTitle != ""
+	ws.onFirstUserMessage = a.triggerTitleGeneration
+	ws.onTurnFinished = a.publishSessions
+	_ = os.Setenv("KH_PARENT_SESSION_ID", id)
+	return ws, nil
+}
+
+func (a *webApp) currentSession() *webChatSession {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.session
+}
+
+func (a *webApp) Snapshot(ctx context.Context) webui.StateSnapshot {
+	a.mu.Lock()
+	sess := a.session
+	workers := make([]webui.WorkerInfo, len(a.workers))
+	copy(workers, a.workers)
+	a.mu.Unlock()
+	if sess == nil {
+		return webui.StateSnapshot{
+			Cwd:              a.cwd,
+			Repo:             a.repoScope,
+			GitBranch:        a.gitBranch,
+			Timeline:         []webui.TimelineItem{},
+			PendingApprovals: []webui.ApprovalPrompt{},
+			Workers:          workers,
+		}
+	}
+	snap := sess.Snapshot()
+	snap.Workers = workers
+	return snap
+}
+
+func (a *webApp) SendMessage(ctx context.Context, req webui.SendMessageRequest) error {
+	text := strings.TrimSpace(req.Text)
+	if text == "" && req.ImageDataURL == "" {
+		return fmt.Errorf("message text or image is required")
+	}
+	sess := a.currentSession()
+	if sess == nil {
+		return fmt.Errorf("no active session")
+	}
+	// Handle UI-aware session slash commands when idle.
+	singleLine := !strings.ContainsAny(text, "\r\n") && req.ImageDataURL == ""
+	if singleLine && !sess.IsRunning() {
+		switch text {
+		case "/new":
+			_, err := a.NewSession(ctx)
+			return err
+		case "/fork":
+			_, err := a.ForkSession(ctx)
+			return err
+		case "/compact":
+			return a.Compact(ctx)
+		}
+	}
+	return sess.Submit(req)
+}
+
+func (a *webApp) CancelTurn(ctx context.Context) error {
+	sess := a.currentSession()
+	if sess == nil {
+		return fmt.Errorf("no active session")
+	}
+	return sess.CancelTurn()
+}
+
+func (a *webApp) ResolveApproval(ctx context.Context, id string, req webui.ApprovalDecisionRequest) error {
+	sess := a.currentSession()
+	if sess == nil {
+		return fmt.Errorf("no active session")
+	}
+	return sess.ResolveApproval(id, req)
+}
+
+func (a *webApp) ListModels(ctx context.Context, refresh bool) []provider.ProviderCatalog {
+	a.catalogMu.Lock()
+	if !refresh && len(a.catalogs) > 0 && time.Since(a.catalogAt) < 5*time.Minute {
+		out := append([]provider.ProviderCatalog(nil), a.catalogs...)
+		a.catalogMu.Unlock()
+		return out
+	}
+	a.catalogMu.Unlock()
+
+	fresh := backend.Catalogs(ctx)
+	a.catalogMu.Lock()
+	a.catalogs = fresh
+	a.catalogAt = time.Now()
+	out := append([]provider.ProviderCatalog(nil), fresh...)
+	a.catalogMu.Unlock()
+	return out
+}
+
+func (a *webApp) GetConfig(ctx context.Context) (webui.ConfigPayload, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return webui.ConfigPayload{}, err
+	}
+	cfg.Provider = backend.Normalize(cfg.Provider)
+	return webui.ConfigPayload{
+		Config:   cfg,
+		Defaults: config.Defaults,
+		Path:     config.Path(),
+	}, nil
+}
+
+func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.ConfigPayload, error) {
+	cfg.Provider = backend.Normalize(cfg.Provider)
+	if cfg.Provider == "" {
+		cfg.Provider = config.Defaults.Provider
+	}
+	if cfg.Provider != "codex" && cfg.Provider != "antigravity" {
+		return webui.ConfigPayload{}, fmt.Errorf("unsupported provider %q", cfg.Provider)
+	}
+	if cfg.Effort != "" && !validReasoningEffort(cfg.Effort) {
+		return webui.ConfigPayload{}, fmt.Errorf("invalid reasoning effort %q", cfg.Effort)
+	}
+	if cfg.Provider == "antigravity" {
+		if _, embedded := antigravity.SplitEffortSuffix(cfg.Model); embedded != "" {
+			cfg.Effort = embedded
+		}
+	}
+	if err := config.Save(cfg); err != nil {
+		return webui.ConfigPayload{}, err
+	}
+
+	a.mu.Lock()
+	a.baseCfg = cfg
+	sess := a.session
+	a.mu.Unlock()
+
+	if a.eco != nil {
+		_ = a.eco.refreshLimit(ctx)
+	}
+
+	if sess != nil && sess.chat != nil && !sess.IsRunning() {
+		// Apply provider / model / effort / auto live without resetting the session.
+		if backend.Normalize(sess.chat.backend) != cfg.Provider {
+			autoVal := cfg.Auto
+			_ = sess.SwitchProvider(cfg.Provider, cfg.Model, cfg.Effort, &autoVal)
+		} else {
+			sess.chat.model.Use(cfg.Model, cfg.Effort)
+			applyAuto(sess.chat.policy, cfg.Auto)
+			sess.chat.seen.Model = cfg.Model
+			sess.chat.seen.Effort = cfg.Effort
+			sess.chat.seen.Auto = cfg.Auto
+			exportModel(sess.chat.model, sess.chat.backend)
+		}
+		// Apply memory budget & hybrid settings live.
+		sess.chat.budget = memory.Budget{
+			SummaryChars:    cfg.SummaryMaxTokens * 4,
+			CriticalChars:   cfg.CriticalMemoryChars(),
+			TopInstructions: cfg.TopInstructions,
+			TopGotchas:      cfg.TopGotchas,
+			TopKnowledge:    cfg.TopKnowledge,
+			TotalChars:      cfg.MemoryMaxTokens * 4,
+		}
+		sess.chat.reloadMemory(ctx)
+
+		// Refresh background learner if learning model changed.
+		if cfg.MemoryModel != sess.chat.seen.MemoryModel || cfg.SummaryMaxTokens != sess.chat.seen.SummaryMaxTokens {
+			if sess.chat.learn != nil {
+				sess.chat.learn.Close(2 * time.Second)
+				sess.chat.learn = nil
+			}
+			if cfg.MemoryModel != "off" && a.eco.self.ParentID == "" {
+				sess.chat.learn = learn.New(a.db, a.repoScope, a.owner, hookModel(cfg), cfg.SummaryMaxTokens*4)
+			}
+			sess.chat.seen.MemoryModel = cfg.MemoryModel
+			sess.chat.seen.SummaryMaxTokens = cfg.SummaryMaxTokens
+		}
+		a.broker.Publish(webui.Event{Type: "state", Data: a.Snapshot(ctx)})
+	}
+
+	return webui.ConfigPayload{
+		Config:   cfg,
+		Defaults: config.Defaults,
+		Path:     config.Path(),
+	}, nil
+}
+
+func (a *webApp) GetDiagnostics(ctx context.Context) webui.DiagnosticsPayload {
+	a.mu.Lock()
+	sess := a.session
+	workers := append([]webui.WorkerInfo(nil), a.workers...)
+	a.mu.Unlock()
+
+	live := 0
+	for _, w := range workers {
+		if w.State == "reserved" || w.State == "starting" || w.State == "running" || w.State == "idle" || w.State == "stopping" {
+			live++
+		}
+	}
+	out := webui.DiagnosticsPayload{
+		Cwd:          a.cwd,
+		WorkersLive:  live,
+		WorkersTotal: len(workers),
+		Connectors:   []webui.ConnectorView{},
+	}
+	if sess == nil || sess.chat == nil {
+		return out
+	}
+	c := sess.chat
+	out.SessionID = c.id
+	out.Provider = c.backend
+	out.Model, out.Effort = c.model.Use("", "")
+	out.BootstrapAwareness = c.bootstrap.awareness()
+	out.BootstrapSummary = c.bootstrap.summary()
+	out.BootstrapWarning = c.bootstrap.warning()
+	if c.project != nil {
+		out.ProjectSummary = c.project.Summary()
+		out.ProjectWarnings = append([]string(nil), c.project.Warnings...)
+		out.ProjectCommands = c.project.CommandNames()
+	}
+	for _, conn := range c.connectors {
+		out.Connectors = append(out.Connectors, webui.ConnectorView{
+			Name:   conn.Name,
+			Status: conn.Status,
+			Tools:  append([]string(nil), conn.ToolNames...),
+		})
+	}
+	out.MemoryBudgetBytes = c.budget.TotalChars
+	out.LastMemoryBytes = c.lastMemoryBytes
+	out.LastMemoryTrace = c.lastMemoryDiagnostic
+	sess.mu.Lock()
+	out.LastStats = sess.lastStats
+	sess.mu.Unlock()
+	return out
+}
+
+func (a *webApp) GetMemory(ctx context.Context, scope, kind, query string) (webui.MemoryOverviewPayload, error) {
+	cfg, _ := config.Load()
+	sess := a.currentSession()
+
+	repoNotes, _ := a.db.Current(ctx, a.repoScope, "")
+	globalNotes, _ := a.db.Current(ctx, memory.Global, "")
+
+	targetRepo := a.repoScope
+	if strings.EqualFold(strings.TrimSpace(scope), "global") {
+		targetRepo = memory.Global
+	}
+
+	var notes []memory.Note
+	var err error
+	q := strings.TrimSpace(query)
+	if q != "" {
+		notes, err = a.db.Search(ctx, targetRepo, strings.TrimSpace(kind), q, 100)
+	} else {
+		notes, err = a.db.Current(ctx, targetRepo, strings.TrimSpace(kind))
+	}
+	if err != nil {
+		return webui.MemoryOverviewPayload{}, err
+	}
+
+	views := make([]webui.MemoryNoteView, 0, len(notes))
+	for _, n := range notes {
+		views = append(views, toMemoryNoteView(n))
+	}
+
+	payload := webui.MemoryOverviewPayload{
+		RepoScope:         a.repoScope,
+		DBPath:            memory.Path(),
+		HybridConfigured:  cfg.HybridMemory(),
+		LearningEnabled:   cfg.MemoryModel != "off",
+		LearningModel:     cfg.MemoryModel,
+		MemoryBudgetBytes: cfg.MemoryMaxTokens * 4,
+		Notes:             views,
+		RepoCount:         len(repoNotes),
+		GlobalCount:       len(globalNotes),
+	}
+	if sess != nil && sess.chat != nil {
+		payload.HybridActive = sess.chat.memoryActive
+		payload.LastRecalledBytes = sess.chat.lastMemoryBytes
+		payload.LastDiagnostic = sess.chat.lastMemoryDiagnostic
+	}
+	return payload, nil
+}
+
+func (a *webApp) AddMemory(ctx context.Context, req webui.AddMemoryRequest) (webui.MemoryNoteView, error) {
+	repo := a.repoScope
+	if strings.EqualFold(strings.TrimSpace(req.Scope), "global") {
+		repo = memory.Global
+	}
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = "instruction"
+	}
+	key := strings.TrimSpace(req.Key)
+	text := strings.TrimSpace(req.Text)
+	if key == "" || text == "" {
+		return webui.MemoryNoteView{}, fmt.Errorf("key and text are required")
+	}
+	imp := strings.TrimSpace(req.Importance)
+	if imp == "" {
+		imp = "normal"
+	}
+	_, saved, err := a.db.Add(ctx, memory.Note{
+		Repo:       repo,
+		Kind:       kind,
+		Key:        key,
+		Text:       text,
+		Owner:      a.owner,
+		Source:     "you",
+		Importance: imp,
+		StatedAt:   time.Now().UTC(),
+	}, memory.Any)
+	if err != nil {
+		return webui.MemoryNoteView{}, err
+	}
+	return toMemoryNoteView(saved), nil
+}
+
+func (a *webApp) ForgetMemory(ctx context.Context, req webui.ForgetMemoryRequest) error {
+	repo := strings.TrimSpace(req.Repo)
+	if repo == "" {
+		repo = a.repoScope
+	}
+	key := strings.TrimSpace(req.Key)
+	if key == "" {
+		return fmt.Errorf("key is required")
+	}
+	ok, err := a.db.Forget(ctx, repo, key, a.owner, "you")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("memory note %q not found", key)
+	}
+	return nil
+}
+
+func (a *webApp) SetMemoryImportance(ctx context.Context, id int64, importance string) (webui.MemoryNoteView, error) {
+	updated, err := a.db.SetImportance(ctx, id, strings.TrimSpace(importance), false)
+	if err != nil {
+		return webui.MemoryNoteView{}, err
+	}
+	return toMemoryNoteView(updated), nil
+}
+
+func toMemoryNoteView(n memory.Note) webui.MemoryNoteView {
+	return webui.MemoryNoteView{
+		ID:             n.ID,
+		Repo:           n.Repo,
+		Kind:           n.Kind,
+		Key:            n.Key,
+		Text:           n.Text,
+		Owner:          n.Owner,
+		Source:         n.Source,
+		Importance:     n.Importance,
+		ContextSummary: n.ContextSummary,
+		CreatedAt:      n.CreatedAt,
+	}
+}
+
+func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateRequest) (webui.StateSnapshot, error) {
+	sess := a.currentSession()
+	if sess == nil {
+		return webui.StateSnapshot{}, fmt.Errorf("no active session")
+	}
+
+	if req.Provider != nil {
+		targetProvider := backend.Normalize(*req.Provider)
+		if targetProvider != "codex" && targetProvider != "antigravity" {
+			return webui.StateSnapshot{}, fmt.Errorf("unsupported provider %q (use openai/codex or antigravity)", *req.Provider)
+		}
+		currentProvider := backend.Normalize(sess.chat.backend)
+		if targetProvider != currentProvider {
+			if sess.IsRunning() {
+				return webui.StateSnapshot{}, fmt.Errorf("wait for the active turn to finish or stop it before switching providers")
+			}
+			targetModel := ""
+			if req.Model != nil {
+				targetModel = strings.TrimSpace(*req.Model)
+			}
+			if targetModel == "" {
+				catalogs := a.ListModels(ctx, false)
+				for _, cat := range catalogs {
+					if cat.ID == targetProvider && len(cat.Models) > 0 {
+						targetModel = cat.Models[0].ID
+						break
+					}
+				}
+			}
+			if targetModel == "" {
+				if targetProvider == "antigravity" {
+					targetModel = "gemini-4-neon-high"
+				} else {
+					targetModel = config.Defaults.Model
+				}
+			}
+			targetEffort := ""
+			if req.Effort != nil && strings.TrimSpace(*req.Effort) != "" {
+				targetEffort = strings.TrimSpace(*req.Effort)
+				if !validReasoningEffort(targetEffort) {
+					return webui.StateSnapshot{}, fmt.Errorf("invalid reasoning effort %q", targetEffort)
+				}
+			}
+			if targetProvider == "antigravity" {
+				if _, embedded := antigravity.SplitEffortSuffix(targetModel); embedded != "" {
+					targetEffort = embedded
+				}
+			}
+			if err := config.Set("provider", targetProvider); err != nil {
+				return webui.StateSnapshot{}, err
+			}
+			if err := config.Set("model", targetModel); err != nil {
+				return webui.StateSnapshot{}, err
+			}
+			if targetEffort != "" {
+				if err := config.Set("effort", targetEffort); err != nil {
+					return webui.StateSnapshot{}, err
+				}
+			}
+			if req.Auto != nil {
+				if err := config.Set("auto", *req.Auto); err != nil {
+					return webui.StateSnapshot{}, err
+				}
+			}
+			a.mu.Lock()
+			a.baseCfg.Provider = targetProvider
+			a.baseCfg.Model = targetModel
+			if targetEffort != "" {
+				a.baseCfg.Effort = targetEffort
+			}
+			if req.Auto != nil {
+				a.baseCfg.Auto = *req.Auto
+			}
+			a.mu.Unlock()
+			if err := sess.SwitchProvider(targetProvider, targetModel, targetEffort, req.Auto); err != nil {
+				return webui.StateSnapshot{}, err
+			}
+			snap := a.Snapshot(ctx)
+			a.broker.Publish(webui.Event{Type: "state", Data: snap})
+			return snap, nil
+		}
+	}
+
+	// For Antigravity models whose slug encodes effort (e.g. gemini-helium-low):
+	// - selecting a model syncs effort to the slug's suffix;
+	// - clicking an effort button swaps to the matching sibling model slug if available.
+	if backend.Normalize(sess.chat.backend) == "antigravity" {
+		if req.Model != nil {
+			if _, embedded := antigravity.SplitEffortSuffix(*req.Model); embedded != "" {
+				req.Effort = &embedded
+			}
+		} else if req.Effort != nil && strings.TrimSpace(*req.Effort) != "" {
+			curModel, _ := sess.chat.model.Use("", "")
+			if base, embedded := antigravity.SplitEffortSuffix(curModel); embedded != "" {
+				wantEffort := strings.ToLower(strings.TrimSpace(*req.Effort))
+				candidate := base + "-" + wantEffort
+				if a.hasCatalogModel(ctx, "antigravity", candidate) {
+					req.Model = &candidate
+				}
+			}
+		}
+	}
+
+	if err := sess.UpdateSettings(req); err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	snap := a.Snapshot(ctx)
+	a.broker.Publish(webui.Event{Type: "state", Data: snap})
+	a.publishSessions()
+	return snap, nil
+}
+
+func (a *webApp) hasCatalogModel(ctx context.Context, providerID, modelID string) bool {
+	for _, cat := range a.ListModels(ctx, false) {
+		if cat.ID == providerID {
+			for _, m := range cat.Models {
+				if m.ID == modelID {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (a *webApp) Compact(ctx context.Context) error {
+	sess := a.currentSession()
+	if sess == nil {
+		return fmt.Errorf("no active session")
+	}
+	return sess.StartCompact()
+}
+
+func (a *webApp) ListSessions(ctx context.Context) ([]webui.SessionSummary, error) {
+	sess := a.currentSession()
+	activeID := ""
+	activeTitle := ""
+	if sess != nil && sess.chat != nil {
+		activeID = sess.chat.id
+		sess.mu.Lock()
+		activeTitle = sess.sessionTitle
+		sess.mu.Unlock()
+	}
+	rootToSession := mapRootIDsToSessions()
+	entries := session.Recent()
+
+	type parsedEntry struct {
+		summary      webui.SessionSummary
+		parentRootID string
+	}
+	var mains []*webui.SessionSummary
+	mainByID := map[string]*webui.SessionSummary{}
+	var workers []parsedEntry
+	seenActive := false
+
+	for _, entry := range entries {
+		meta := session.LoadMeta(entry.ID)
+		title := meta.Title
+		if entry.ID == activeID {
+			seenActive = true
+			if activeTitle != "" {
+				title = activeTitle
+			}
+		}
+		summary := webui.SessionSummary{
+			ID:              entry.ID,
+			Title:           title,
+			SavedAt:         entry.SavedAt,
+			Active:          entry.ID == activeID,
+			Preview:         "New chat",
+			Role:            "main",
+			ParentSessionID: meta.ParentSessionID,
+		}
+		parentRootID := ""
+		if b, err := session.Load(entry.ID); err == nil {
+			if saved, err := session.Decode(b); err == nil {
+				summary.Label = saved.Identity.Label()
+				if saved.Identity != nil {
+					if saved.Identity.Role != "" {
+						summary.Role = saved.Identity.Role
+					}
+					summary.AgentName = saved.Identity.Name
+					if saved.Identity.Parent != "" {
+						parentRootID = strings.TrimPrefix(saved.Identity.Parent, "kh:")
+					}
+				}
+				c := a.baseCfg
+				c.Provider = saved.Provider
+				if p, err := backend.New(c, nil, nil); err == nil && p.Load(saved.State) == nil {
+					if r, ok := p.(provider.LastResponder); ok {
+						if text := strings.TrimSpace(r.LastResponse()); text != "" {
+							summary.Preview = previewLine(text, 120)
+						}
+					}
+				}
+			}
+		}
+		if summary.Title == "" {
+			if first := firstUserMessageFromArchive(entry.ID); first != "" {
+				summary.Title = previewLine(first, 56)
+			} else if summary.Preview != "" && summary.Preview != "New chat" {
+				summary.Title = previewLine(summary.Preview, 56)
+			} else if summary.AgentName != "" && summary.Role == "subagent" {
+				summary.Title = summary.AgentName
+			} else {
+				summary.Title = "New chat"
+			}
+		}
+		if summary.Role == "subagent" {
+			workers = append(workers, parsedEntry{summary: summary, parentRootID: parentRootID})
+		} else {
+			copySummary := summary
+			mains = append(mains, &copySummary)
+			mainByID[copySummary.ID] = &copySummary
+		}
+	}
+
+	if activeID != "" && !seenActive {
+		title := activeTitle
+		if title == "" {
+			title = "New chat"
+		}
+		activeMain := &webui.SessionSummary{
+			ID:      activeID,
+			Title:   title,
+			SavedAt: time.Now().UTC(),
+			Active:  true,
+			Preview: "Unsaved session",
+			Role:    "main",
+		}
+		mains = append([]*webui.SessionSummary{activeMain}, mains...)
+		mainByID[activeID] = activeMain
+	}
+
+	// Attach every worker session under its owning parent session.
+	var orphanWorkers []webui.SessionSummary
+	for _, w := range workers {
+		var parent *webui.SessionSummary
+		if w.summary.ParentSessionID != "" {
+			parent = mainByID[w.summary.ParentSessionID]
+		}
+		if parent == nil && w.parentRootID != "" {
+			if sid, ok := rootToSession[w.parentRootID]; ok {
+				parent = mainByID[sid]
+			}
+		}
+		// Fallback for legacy worker sessions from the same ecosystem/timeframe:
+		// attach to the closest main session saved around or after the worker.
+		if parent == nil && len(mains) > 0 {
+			best := mains[0]
+			bestDiff := absDuration(mains[0].SavedAt.Sub(w.summary.SavedAt))
+			for _, candidate := range mains[1:] {
+				diff := absDuration(candidate.SavedAt.Sub(w.summary.SavedAt))
+				if diff < bestDiff {
+					best = candidate
+					bestDiff = diff
+				}
+			}
+			parent = best
+		}
+		if parent != nil {
+			w.summary.ParentSessionID = parent.ID
+			parent.Children = append(parent.Children, w.summary)
+		} else {
+			orphanWorkers = append(orphanWorkers, w.summary)
+		}
+	}
+
+	out := make([]webui.SessionSummary, 0, len(mains)+len(orphanWorkers))
+	for _, m := range mains {
+		out = append(out, *m)
+	}
+	out = append(out, orphanWorkers...)
+	return out, nil
+}
+
+func mapRootIDsToSessions() map[string]string {
+	dir := filepath.Join(session.Folder(), "ecosystems")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]string, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var rootID string
+		if json.Unmarshal(b, &rootID) == nil && rootID != "" {
+			sessionID := strings.TrimSuffix(e.Name(), ".json")
+			out[rootID] = sessionID
+		}
+	}
+	return out
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
+func (a *webApp) DeleteSession(ctx context.Context, id string) (webui.StateSnapshot, error) {
+	a.mu.Lock()
+	cur := a.session
+	isActive := cur != nil && cur.chat != nil && cur.chat.id == id
+	if isActive && cur.IsRunning() {
+		a.mu.Unlock()
+		return webui.StateSnapshot{}, fmt.Errorf("cannot delete the active session while a turn is running")
+	}
+	a.mu.Unlock()
+
+	// Collect any child worker sessions nested under this parent so deleting a parent cleans them up too.
+	var childIDs []string
+	if list, err := a.ListSessions(ctx); err == nil {
+		for _, item := range list {
+			if item.ID == id {
+				for _, ch := range item.Children {
+					childIDs = append(childIDs, ch.ID)
+				}
+			}
+		}
+	}
+
+	if isActive {
+		cur.Close()
+		if err := session.Delete(id); err != nil && !os.IsNotExist(err) {
+			return webui.StateSnapshot{}, err
+		}
+		for _, cid := range childIDs {
+			_ = session.Delete(cid)
+		}
+		// Switch to the next most recent main session, or create a fresh one.
+		var next *webChatSession
+		var err error
+		if remaining, listErr := a.ListSessions(ctx); listErr == nil {
+			for _, s := range remaining {
+				if s.ID != id && s.Role != "subagent" {
+					next, err = a.openSession(ctx, s.ID, true)
+					break
+				}
+			}
+		}
+		if next == nil && err == nil {
+			next, err = a.openSession(ctx, session.New(), false)
+		}
+		if err != nil {
+			return webui.StateSnapshot{}, err
+		}
+		a.mu.Lock()
+		a.session = next
+		a.mu.Unlock()
+		snap := a.Snapshot(ctx)
+		a.broker.Publish(webui.Event{Type: "state", Data: snap})
+		a.publishSessions()
+		return snap, nil
+	}
+
+	if err := session.Delete(id); err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	for _, cid := range childIDs {
+		_ = session.Delete(cid)
+	}
+	a.publishSessions()
+	return a.Snapshot(ctx), nil
+}
+
+func (a *webApp) publishSessions() {
+	list, err := a.ListSessions(context.Background())
+	if err != nil {
+		return
+	}
+	a.broker.Publish(webui.Event{Type: "sessions", Data: list})
+}
+
+func (a *webApp) triggerTitleGeneration(sessionID, firstUserText string) {
+	// Set an immediate provisional title from the user prompt so the sidebar never looks empty.
+	provisional := previewLine(firstUserText, 56)
+	if provisional != "" {
+		a.setSessionTitle(sessionID, provisional, false)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		title, err := antigravity.GenerateTitle(ctx, firstUserText)
+		if err != nil || title == "" {
+			if provisional != "" {
+				_ = session.SaveTitle(sessionID, provisional)
+				a.publishSessions()
+			}
+			return
+		}
+		a.setSessionTitle(sessionID, title, true)
+	}()
+}
+
+func (a *webApp) setSessionTitle(sessionID, title string, persist bool) {
+	if persist {
+		_ = session.SaveTitle(sessionID, title)
+	}
+	a.mu.Lock()
+	cur := a.session
+	a.mu.Unlock()
+	if cur != nil && cur.chat != nil && cur.chat.id == sessionID {
+		cur.mu.Lock()
+		cur.sessionTitle = title
+		cur.mu.Unlock()
+		a.broker.Publish(webui.Event{
+			Type: "session_title",
+			Data: map[string]string{"id": sessionID, "title": title},
+		})
+	}
+	a.publishSessions()
+}
+
+func (a *webApp) NewSession(ctx context.Context) (webui.StateSnapshot, error) {
+	return a.switchSession(ctx, session.New(), false)
+}
+
+func (a *webApp) ResumeSession(ctx context.Context, id string) (webui.StateSnapshot, error) {
+	if _, err := session.Load(id); err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	return a.switchSession(ctx, id, true)
+}
+
+func (a *webApp) ForkSession(ctx context.Context) (webui.StateSnapshot, error) {
+	a.mu.Lock()
+	cur := a.session
+	a.mu.Unlock()
+	if cur == nil || cur.chat == nil {
+		return webui.StateSnapshot{}, fmt.Errorf("no active session")
+	}
+	if cur.IsRunning() {
+		return webui.StateSnapshot{}, fmt.Errorf("wait for the active turn to finish or stop it before forking")
+	}
+	oldID := cur.chat.id
+	cur.mu.Lock()
+	oldTitle := cur.sessionTitle
+	hasConv := false
+	for _, it := range cur.timeline {
+		if it.Kind == "user" || it.Kind == "assistant" {
+			hasConv = true
+			break
+		}
+	}
+	cur.mu.Unlock()
+
+	cur.chat.forkMu.Lock()
+	state := append([]byte(nil), cur.chat.forkState...)
+	cur.chat.forkMu.Unlock()
+	if len(state) == 0 && hasConv {
+		raw, err := cur.chat.model.Save()
+		if err == nil {
+			state, err = session.EncodeWithIdentity(cur.chat.backend, raw, cur.chat.identity)
+		}
+		if err != nil {
+			return webui.StateSnapshot{}, err
+		}
+	}
+	if len(state) == 0 {
+		return webui.StateSnapshot{}, fmt.Errorf("send at least one message before forking")
+	}
+	saved, err := session.Decode(state)
+	if err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	newID := session.New()
+	encoded, err := session.EncodeWithIdentity(saved.Provider, saved.State, session.NewIdentity("", a.eco.self.Name))
+	if err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	if err := session.Save(newID, encoded); err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	// Preserve the full rich timeline archive (tool calls/outputs) on the fork.
+	oldArchive := filepath.Join(session.Folder(), oldID+".jsonl")
+	newArchive := filepath.Join(session.Folder(), newID+".jsonl")
+	if b, readErr := os.ReadFile(oldArchive); readErr == nil && len(b) > 0 {
+		_ = os.WriteFile(newArchive, b, 0o600)
+	}
+	// Label the fork clearly in the sidebar.
+	baseTitle := strings.TrimSpace(oldTitle)
+	if baseTitle == "" {
+		baseTitle = strings.TrimSpace(session.LoadMeta(oldID).Title)
+	}
+	if baseTitle != "" {
+		if !strings.HasSuffix(baseTitle, "(fork)") {
+			baseTitle += " (fork)"
+		}
+		_ = session.SaveTitle(newID, baseTitle)
+	}
+	return a.switchSession(ctx, newID, true)
+}
+
+func (a *webApp) switchSession(ctx context.Context, id string, resuming bool) (webui.StateSnapshot, error) {
+	a.mu.Lock()
+	old := a.session
+	if old != nil && old.IsRunning() {
+		a.mu.Unlock()
+		return webui.StateSnapshot{}, fmt.Errorf("cannot switch sessions while a turn is running")
+	}
+	a.mu.Unlock()
+
+	if old != nil {
+		old.Close()
+	}
+	next, err := a.openSession(ctx, id, resuming)
+	if err != nil {
+		return webui.StateSnapshot{}, err
+	}
+	a.mu.Lock()
+	a.session = next
+	a.mu.Unlock()
+	snap := a.Snapshot(ctx)
+	a.broker.Publish(webui.Event{Type: "state", Data: snap})
+	a.publishSessions()
+	return snap, nil
+}
+
+func (a *webApp) ListWorkers(ctx context.Context) ([]webui.WorkerInfo, error) {
+	if a.eco == nil {
+		return nil, nil
+	}
+	_ = a.eco.reconcile(ctx)
+	agents, err := a.eco.store.List(ctx, a.eco.self.EcosystemID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]webui.WorkerInfo, 0, len(agents))
+	for _, ag := range agents {
+		hasLog := false
+		if logPath, err := headlessLogPath(ag.ID); err == nil {
+			if _, err := os.Stat(logPath); err == nil {
+				hasLog = true
+			}
+		}
+		out = append(out, webui.WorkerInfo{
+			ID:          ag.ID,
+			Name:        ag.Name,
+			Address:     ag.Address,
+			Role:        string(ag.Role),
+			State:       string(ag.State),
+			ParentID:    ag.ParentID,
+			TaskSummary: ag.Task,
+			Conclusion:  ag.Conclusion,
+			Headless:    isHeadlessPane(ag.Pane.PaneID),
+			HasLog:      hasLog,
+			CreatedAt:   ag.Created,
+			Heartbeat:   ag.Heartbeat,
+		})
+	}
+	return out, nil
+}
+
+func (a *webApp) WorkerLog(ctx context.Context, id string) (string, error) {
+	if id == "" || strings.ContainsAny(id, "/\\.") {
+		return "", fmt.Errorf("invalid worker id")
+	}
+	logPath, err := headlessLogPath(id)
+	if err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		return "", err
+	}
+	const maxLogBytes = 256 << 10
+	if len(b) > maxLogBytes {
+		b = b[len(b)-maxLogBytes:]
+	}
+	return string(b), nil
+}
+
+func (a *webApp) StopWorker(ctx context.Context, address string, scope string) (string, error) {
+	if a.eco == nil {
+		return "", fmt.Errorf("ecosystem inactive")
+	}
+	msg, err := a.eco.stop(ctx, address, scope)
+	if workers, listErr := a.ListWorkers(ctx); listErr == nil {
+		a.mu.Lock()
+		a.workers = workers
+		a.mu.Unlock()
+		a.broker.Publish(webui.Event{Type: "workers", Data: workers})
+	}
+	return msg, err
+}
+
+// ResolveLocalFile validates and resolves a workspace-relative or permitted
+// local file path (workspace cwd or /tmp) so generated images and artifacts
+// can be rendered inline in the Web UI.
+func (a *webApp) ResolveLocalFile(_ context.Context, requestedPath string) (string, error) {
+	p := strings.TrimSpace(requestedPath)
+	p = strings.TrimPrefix(p, "file://")
+	if p == "" {
+		return "", fmt.Errorf("empty file path")
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(a.cwd, p)
+	}
+	p = filepath.Clean(p)
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", fmt.Errorf("file not found")
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("not a regular file")
+	}
+
+	allowedRoots := []string{}
+	if cwdReal, err := filepath.EvalSymlinks(a.cwd); err == nil {
+		allowedRoots = append(allowedRoots, cwdReal)
+	} else {
+		allowedRoots = append(allowedRoots, filepath.Clean(a.cwd))
+	}
+	if tmpReal, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+		allowedRoots = append(allowedRoots, tmpReal)
+	}
+	if privTmp, err := filepath.EvalSymlinks("/tmp"); err == nil {
+		allowedRoots = append(allowedRoots, privTmp)
+	}
+
+	within := false
+	for _, root := range allowedRoots {
+		if resolved == root || strings.HasPrefix(resolved, root+string(filepath.Separator)) {
+			within = true
+			break
+		}
+	}
+	if !within {
+		return "", fmt.Errorf("file is outside workspace")
+	}
+	// Never expose hidden credential directories or .env files.
+	base := strings.ToLower(filepath.Base(resolved))
+	if base == ".env" || strings.HasPrefix(base, ".env.") {
+		return "", fmt.Errorf("access denied")
+	}
+	return resolved, nil
+}
+
+// webChatSession adapts kh's chat engine to the SSE web frontend.
+type webChatSession struct {
+	broker             *webui.Broker
+	chat               *chat
+	closeMCP           func()
+	exposedTools       []tools.Tool
+	chatConfig         config.Config
+	hostedWebSlot      *provider.OnDemandWebSearch
+	imageGenSlot       *provider.ImageGenerator
+	onFirstUserMessage func(sessionID, text string)
+	onTurnFinished     func()
+
+	cwd       string
+	repo      string
+	gitBranch string
+
+	lines   chan string
+	outPipe *webLineWriter
+	errPipe *webLineWriter
+
+	mu                  sync.Mutex
+	closed              bool
+	running             bool
+	activity            string
+	sessionTitle        string
+	titleRequested      bool
+	lastMemoryUsed      bool
+	lastMemoryBytes     int
+	lastMemorySummary   string
+	turnCancel          context.CancelFunc
+	turnDone            chan struct{}
+	timeline            []webui.TimelineItem
+	attemptItems        map[string][]string // attemptID -> item IDs for clean rollback marking
+	activeAttemptID     string
+	pendingImagePreview string
+	lastStats           *webui.TurnStats
+	held                []string
+	approvals           map[string]*pendingApproval
+	approvalLock        chan struct{}
+	seq                 int64
+}
+
+type pendingApproval struct {
+	prompt webui.ApprovalPrompt
+	ch     chan webui.ApprovalDecisionRequest
+}
+
+func newWebChatSession(broker *webui.Broker) *webChatSession {
+	ws := &webChatSession{
+		broker:       broker,
+		lines:        make(chan string, 32),
+		attemptItems: make(map[string][]string),
+		approvals:    make(map[string]*pendingApproval),
+		approvalLock: make(chan struct{}, 1),
+	}
+	ws.approvalLock <- struct{}{}
+	ws.outPipe = &webLineWriter{emit: func(line string) { ws.Notice(line) }}
+	ws.errPipe = &webLineWriter{emit: func(line string) { ws.Warning(line) }}
+	return ws
+}
+
+func (s *webChatSession) Close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	cancel := s.turnCancel
+	done := s.turnDone
+	s.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+	if s.chat != nil {
+		if s.chat.hooks != nil {
+			s.chat.hooks.end()
+		}
+		if s.chat.learn != nil {
+			s.chat.learn.Close(5 * time.Second)
+		}
+		if s.chat.archive != nil {
+			_ = s.chat.archive.Close()
+		}
+	}
+	if s.closeMCP != nil {
+		s.closeMCP()
+	}
+}
+
+func (s *webChatSession) nextID(prefix string) string {
+	s.seq++
+	return fmt.Sprintf("%s-%d", prefix, s.seq)
+}
+
+func (s *webChatSession) IsRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running
+}
+
+func (s *webChatSession) Snapshot() webui.StateSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	timeline := make([]webui.TimelineItem, len(s.timeline))
+	copy(timeline, s.timeline)
+	snap := webui.StateSnapshot{
+		Cwd:              s.cwd,
+		Repo:             s.repo,
+		GitBranch:        s.gitBranch,
+		Running:          s.running,
+		Activity:         s.activity,
+		Timeline:         timeline,
+		PendingApprovals: make([]webui.ApprovalPrompt, 0, len(s.approvals)),
+		LastStats:        s.lastStats,
+		Workers:          []webui.WorkerInfo{},
+	}
+	for _, p := range s.approvals {
+		snap.PendingApprovals = append(snap.PendingApprovals, p.prompt)
+	}
+	if s.chat != nil {
+		snap.SessionID = s.chat.id
+		snap.SessionTitle = s.sessionTitle
+		snap.Provider = s.chat.backend
+		snap.Model, snap.Effort = s.chat.model.Use("", "")
+		if s.chat.policy != nil {
+			snap.Auto = s.chat.policy.Auto()
+		}
+		snap.MemoryHybrid = s.chat.memoryActive
+		snap.LastMemoryUsed = s.lastMemoryUsed
+		snap.LastMemoryBytes = s.lastMemoryBytes
+		snap.LastMemorySummary = s.lastMemorySummary
+		if s.chat.project != nil {
+			snap.ProjectCommands = s.chat.project.CommandNames()
+		}
+	}
+	return snap
+}
+
+func (s *webChatSession) Submit(req webui.SendMessageRequest) error {
+	text := strings.TrimSpace(req.Text)
+
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return fmt.Errorf("session closed")
+	}
+	if s.running {
+		s.mu.Unlock()
+		if req.ImageDataURL != "" {
+			return fmt.Errorf("wait for the active turn to finish before attaching an image")
+		}
+		if text == "" {
+			return fmt.Errorf("steering text cannot be empty")
+		}
+		select {
+		case s.lines <- text:
+			return nil
+		default:
+			return fmt.Errorf("steering queue is full")
+		}
+	}
+
+	var validatedImage string
+	if req.ImageDataURL != "" {
+		s.mu.Unlock()
+		var err error
+		validatedImage, err = validateDataURLImage(req.ImageDataURL)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		if s.running || s.closed {
+			s.mu.Unlock()
+			return fmt.Errorf("session became busy")
+		}
+	}
+
+	singleLine := !strings.ContainsAny(text, "\r\n") && validatedImage == ""
+	if singleLine && strings.HasPrefix(text, "/") && (s.chat.project == nil || !s.chat.project.HasCommand(text)) {
+		s.mu.Unlock()
+		s.chat.command(context.Background(), text)
+		_ = s.chat.snapshotFork()
+		s.broker.Publish(webui.Event{Type: "state", Data: s.Snapshot()})
+		return nil
+	}
+
+	if validatedImage != "" {
+		attacher, ok := s.chat.model.(provider.ImageAttacher)
+		if !ok {
+			s.mu.Unlock()
+			return fmt.Errorf("this provider does not support images")
+		}
+		attacher.AttachImage(validatedImage)
+		s.pendingImagePreview = validatedImage
+		if text == "" {
+			text = "Describe this image."
+		}
+	}
+
+	// Drain any leftover stale steering messages before starting a new turn.
+	for {
+		select {
+		case <-s.lines:
+		default:
+			goto ready
+		}
+	}
+ready:
+	turnCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.running = true
+	s.activity = "working"
+	s.turnCancel = cancel
+	s.turnDone = done
+	s.mu.Unlock()
+
+	s.publishStatus()
+
+	var triggerTitleText string
+	var triggerSessionID string
+	s.mu.Lock()
+	if !s.titleRequested && text != "" && !strings.HasPrefix(text, "/") && s.chat != nil {
+		s.titleRequested = true
+		triggerTitleText = text
+		triggerSessionID = s.chat.id
+	}
+	s.mu.Unlock()
+	if triggerTitleText != "" && s.onFirstUserMessage != nil {
+		s.onFirstUserMessage(triggerSessionID, triggerTitleText)
+	}
+
+	go func() {
+		defer close(done)
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.running = false
+			s.activity = ""
+			s.turnCancel = nil
+			s.turnDone = nil
+			s.pendingImagePreview = ""
+			s.mu.Unlock()
+			s.publishStatus()
+			if s.onTurnFinished != nil {
+				s.onTurnFinished()
+			}
+		}()
+		if err := s.chat.turn(turnCtx, text); err != nil {
+			s.appendError(err.Error())
+		}
+	}()
+	return nil
+}
+
+// SwitchProvider swaps the underlying provider adapter in-place without
+// starting a new session, carrying over prior conversation context to the new model.
+func (s *webChatSession) SwitchProvider(targetProvider, targetModel, targetEffort string, auto *bool) error {
+	s.mu.Lock()
+	if s.closed || s.running {
+		s.mu.Unlock()
+		return fmt.Errorf("cannot switch providers while a turn is running")
+	}
+	if s.chat == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("no active chat")
+	}
+	timelineCopy := append([]webui.TimelineItem(nil), s.timeline...)
+	s.mu.Unlock()
+
+	cfg := s.chatConfig
+	cfg.Provider = targetProvider
+	cfg.Model = targetModel
+	if targetEffort != "" {
+		cfg.Effort = targetEffort
+	}
+	if auto != nil {
+		cfg.Auto = *auto
+	} else if s.chat.policy != nil {
+		cfg.Auto = s.chat.policy.Auto()
+	}
+
+	p, err := backend.New(cfg, s.exposedTools, s)
+	if err != nil {
+		return err
+	}
+	if cfg.WebSearch {
+		if hw, ok := p.(provider.OnDemandWebSearch); ok {
+			hw.DeferWebSearch()
+			if s.hostedWebSlot != nil {
+				*s.hostedWebSlot = hw
+			}
+		}
+	}
+	if s.imageGenSlot != nil {
+		if ig, ok := p.(provider.ImageGenerator); ok {
+			*s.imageGenSlot = ig
+		} else {
+			*s.imageGenSlot = nil
+		}
+	}
+	if observed, ok := p.(provider.EventObserver); ok {
+		archive := s.chat.archive
+		observed.SetEventObserver(func(ev provider.Event) error {
+			s.handleProviderEvent(ev)
+			if archive != nil {
+				return archive.Append(session.ArchiveRecord{Event: ev})
+			}
+			return nil
+		})
+	}
+
+	handoff := buildProviderHandoff(timelineCopy)
+	if handoff != "" {
+		if setter, ok := p.(provider.ContextSetter); ok {
+			setter.SetContext(handoff)
+		}
+	}
+
+	s.chat.model = p
+	s.chat.backend = targetProvider
+	s.chat.seen.Provider = targetProvider
+	s.chat.seen.Model = targetModel
+	if targetEffort != "" {
+		s.chat.seen.Effort = targetEffort
+	}
+	if auto != nil {
+		applyAuto(s.chat.policy, *auto)
+		s.chat.seen.Auto = *auto
+	}
+	s.chatConfig = cfg
+	exportModel(p, targetProvider)
+	_ = s.chat.snapshotFork()
+
+	providerLabel := "OpenAI"
+	if targetProvider == "antigravity" {
+		providerLabel = "Antigravity"
+	}
+	if handoff != "" {
+		s.Notice(fmt.Sprintf("Switched to %s (%s) — carried over conversation context", providerLabel, targetModel))
+	} else {
+		s.Notice(fmt.Sprintf("Switched to %s (%s)", providerLabel, targetModel))
+	}
+	return nil
+}
+
+func buildProviderHandoff(timeline []webui.TimelineItem) string {
+	var entries []string
+	for _, it := range timeline {
+		switch it.Kind {
+		case "user":
+			if t := strings.TrimSpace(it.Text); t != "" {
+				entries = append(entries, "User:\n"+clipHandoffText(t, 1600))
+			}
+		case "assistant":
+			if t := strings.TrimSpace(it.Text); t != "" {
+				entries = append(entries, "Assistant:\n"+clipHandoffText(t, 2000))
+			}
+		case "tool":
+			summary := it.Description
+			if summary == "" {
+				summary = it.Name
+			}
+			line := fmt.Sprintf("Tool [%s]: %s", it.Name, summary)
+			if it.Output != "" {
+				line += "\nOutput: " + clipHandoffText(it.Output, 500)
+			}
+			entries = append(entries, line)
+		}
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	const maxTotal = 12000
+	var selected []string
+	total := 0
+	for i := len(entries) - 1; i >= 0; i-- {
+		if total+len(entries[i]) > maxTotal && len(selected) > 0 {
+			break
+		}
+		selected = append(selected, entries[i])
+		total += len(entries[i])
+	}
+	for i, j := 0, len(selected)-1; i < j; i, j = i+1, j-1 {
+		selected[i], selected[j] = selected[j], selected[i]
+	}
+	return "Previous conversation context (before switching provider mid-session; continue seamlessly):\n\n" + strings.Join(selected, "\n\n")
+}
+
+func clipHandoffText(s string, maxChars int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxChars {
+		return s
+	}
+	return s[:maxChars] + "… [truncated]"
+}
+
+func firstUserMessageFromArchive(id string) string {
+	archivePath := filepath.Join(session.Folder(), id+".jsonl")
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var found string
+	_ = session.ReadArchive(f, func(rec session.ArchiveRecord) error {
+		if rec.Type == "user_message" && strings.TrimSpace(rec.Text) != "" && found == "" {
+			found = strings.TrimSpace(rec.Text)
+			return io.EOF
+		}
+		return nil
+	})
+	return found
+}
+
+func (s *webChatSession) CancelTurn() error {
+	s.mu.Lock()
+	cancel := s.turnCancel
+	running := s.running
+	s.mu.Unlock()
+	if !running || cancel == nil {
+		return fmt.Errorf("no active turn to cancel")
+	}
+	cancel()
+	return nil
+}
+
+func (s *webChatSession) StartCompact() error {
+	s.mu.Lock()
+	if s.closed || s.running {
+		s.mu.Unlock()
+		return fmt.Errorf("session is busy")
+	}
+	turnCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.running = true
+	s.activity = "compacting context"
+	s.turnCancel = cancel
+	s.turnDone = done
+	s.mu.Unlock()
+
+	s.publishStatus()
+
+	go func() {
+		defer close(done)
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.running = false
+			s.activity = ""
+			s.turnCancel = nil
+			s.turnDone = nil
+			s.mu.Unlock()
+			s.publishStatus()
+		}()
+		if err := s.chat.compact(turnCtx); err != nil {
+			s.appendError("compact: " + err.Error())
+		}
+	}()
+	return nil
+}
+
+func (s *webChatSession) UpdateSettings(req webui.SettingsUpdateRequest) error {
+	if s.chat == nil {
+		return fmt.Errorf("no active chat")
+	}
+	if req.Model != nil {
+		m := strings.TrimSpace(*req.Model)
+		if m != "" {
+			if err := config.Set("model", m); err != nil {
+				return err
+			}
+			s.chat.model.Use(m, "")
+			s.chat.seen.Model = m
+		}
+	}
+	if req.Effort != nil {
+		e := strings.TrimSpace(*req.Effort)
+		if e != "" {
+			if !validReasoningEffort(e) {
+				return fmt.Errorf("invalid reasoning effort %q", e)
+			}
+			if err := config.Set("effort", e); err != nil {
+				return err
+			}
+			s.chat.model.Use("", e)
+			s.chat.seen.Effort = e
+		}
+	}
+	if req.Auto != nil {
+		if err := config.Set("auto", *req.Auto); err != nil {
+			return err
+		}
+		applyAuto(s.chat.policy, *req.Auto)
+		s.chat.seen.Auto = *req.Auto
+	}
+	exportModel(s.chat.model, s.chat.backend)
+	return nil
+}
+
+// chatInput implementation
+func (s *webChatSession) LinesChan() <-chan string { return s.lines }
+func (s *webChatSession) Stdout() io.Writer        { return s.outPipe }
+func (s *webChatSession) Stderr() io.Writer        { return s.errPipe }
+func (s *webChatSession) Held() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.held
+	s.held = nil
+	return out
+}
+
+// tools.Approver implementation
+func (s *webChatSession) Approve(ctx context.Context, command string, safe bool) (bool, error) {
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-s.approvalLock:
+	}
+	defer func() { s.approvalLock <- struct{}{} }()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if safe {
+		return true, nil
+	}
+
+	s.SetActivity("waiting for approval")
+	defer s.SetActivity("running bash")
+
+	id := randomShortID()
+	prompt := webui.ApprovalPrompt{
+		ID:        id,
+		Command:   command,
+		Safe:      false,
+		CreatedAt: time.Now().UTC(),
+	}
+	pa := &pendingApproval{
+		prompt: prompt,
+		ch:     make(chan webui.ApprovalDecisionRequest, 4),
+	}
+	s.mu.Lock()
+	s.approvals[id] = pa
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{Type: "approval_request", Data: prompt})
+
+	defer func() {
+		s.mu.Lock()
+		delete(s.approvals, id)
+		s.mu.Unlock()
+		s.broker.Publish(webui.Event{Type: "approval_resolved", Data: map[string]any{"id": id}})
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case decision := <-pa.ch:
+			if note := strings.TrimSpace(decision.Note); note != "" {
+				s.mu.Lock()
+				s.held = append(s.held, note)
+				s.mu.Unlock()
+				s.Notice("(noted for the model)")
+			}
+			return decision.Approved, nil
+		}
+	}
+}
+
+func (s *webChatSession) ResolveApproval(id string, req webui.ApprovalDecisionRequest) error {
+	s.mu.Lock()
+	pa, ok := s.approvals[id]
+	s.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("approval %q is no longer pending", id)
+	}
+	select {
+	case pa.ch <- req:
+		return nil
+	default:
+		return fmt.Errorf("approval %q already answered", id)
+	}
+}
+
+// provider.Output + chatPresenter implementation
+func (s *webChatSession) Reply(string)      {}
+func (s *webChatSession) Commentary(string) {}
+func (s *webChatSession) FlushReply()       {}
+func (s *webChatSession) Query(string)      {}
+func (s *webChatSession) Progress(phase string) {
+	s.SetActivity(phase)
+}
+func (s *webChatSession) Action(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	s.appendItem(webui.TimelineItem{Kind: "action", Text: text})
+}
+func (s *webChatSession) Notice(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	s.appendItem(webui.TimelineItem{Kind: "notice", Text: text})
+}
+func (s *webChatSession) Warning(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	s.appendItem(webui.TimelineItem{Kind: "warning", Text: text})
+}
+func (s *webChatSession) Statistics(string) {}
+func (s *webChatSession) AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) {
+	// Keep worker output out of the main chat timeline (users can inspect the
+	// worker's own nested session in the sidebar or the Workers drawer).
+	// Reactively wake up or notify the manager so it presents the final outcome
+	// cleanly in the main chat without blocking in `agents wait`.
+	trimmed := strings.TrimSpace(conclusion)
+	note := fmt.Sprintf("[from kh:%s] Worker finished task %s (worker output is not shown directly in the main chat; present the final result and embed any generated workspace files/images cleanly in your reply).\nConclusion:\n%s", name, taskID, trimmed)
+	if trimmed == "" {
+		note = fmt.Sprintf("[from kh:%s] Worker finished task %s with no conclusion text (worker output is not shown directly in the main chat; let the user know the outcome).", name, taskID)
+	}
+	s.DeliverWorkerNotification(note)
+}
+
+// DeliverWorkerNotification wakes an idle manager with a worker's completion
+// result, or queues it as a deferred peer notification if a turn is active.
+func (s *webChatSession) DeliverWorkerNotification(note string) {
+	s.mu.Lock()
+	if s.closed || s.chat == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.running {
+		s.mu.Unlock()
+		select {
+		case s.lines <- note:
+		default:
+		}
+		return
+	}
+	turnCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	s.running = true
+	s.activity = "reviewing worker result"
+	s.turnCancel = cancel
+	s.turnDone = done
+	s.mu.Unlock()
+
+	s.publishStatus()
+	go func() {
+		defer close(done)
+		defer func() {
+			cancel()
+			s.mu.Lock()
+			s.running = false
+			s.activity = ""
+			s.turnCancel = nil
+			s.turnDone = nil
+			s.mu.Unlock()
+			s.publishStatus()
+			if s.onTurnFinished != nil {
+				s.onTurnFinished()
+			}
+		}()
+		if err := s.chat.turn(turnCtx, note); err != nil {
+			s.appendError(err.Error())
+		}
+	}()
+}
+func (s *webChatSession) StartActivity(phase string) { s.SetActivity(phase) }
+func (s *webChatSession) StopActivity()              { s.SetActivity("") }
+func (s *webChatSession) SetActivity(phase string) {
+	s.mu.Lock()
+	if s.activity == phase {
+		s.mu.Unlock()
+		return
+	}
+	s.activity = phase
+	running := s.running
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{Type: "status", Data: map[string]any{"running": running, "activity": phase}})
+}
+
+func (s *webChatSession) publishStatus() {
+	s.mu.Lock()
+	running := s.running
+	activity := s.activity
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{Type: "status", Data: map[string]any{"running": running, "activity": activity}})
+}
+
+func (s *webChatSession) appendError(msg string) {
+	s.appendItem(webui.TimelineItem{Kind: "error", Text: msg})
+}
+
+func (s *webChatSession) appendItem(item webui.TimelineItem) {
+	s.mu.Lock()
+	if item.ID == "" {
+		item.ID = s.nextID(item.Kind)
+	}
+	if item.Timestamp.IsZero() {
+		item.Timestamp = time.Now().UTC()
+	}
+	s.timeline = append(s.timeline, item)
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
+}
+
+func (s *webChatSession) handleTurnEvent(ev provider.Event) {
+	switch ev.Type {
+	case "user_message":
+		// Reactive worker notifications already display as dedicated Worker Result cards.
+		if strings.HasPrefix(ev.Text, "[from kh:") {
+			return
+		}
+		s.mu.Lock()
+		img := s.pendingImagePreview
+		s.pendingImagePreview = ""
+		item := webui.TimelineItem{
+			ID:           s.nextID("user"),
+			Kind:         "user",
+			Timestamp:    time.Now().UTC(),
+			Text:         ev.Text,
+			ImagePreview: img,
+		}
+		s.timeline = append(s.timeline, item)
+		s.mu.Unlock()
+		s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
+
+	case "tool_result":
+		s.mu.Lock()
+		var updated *webui.TimelineItem
+		for i := len(s.timeline) - 1; i >= 0; i-- {
+			if s.timeline[i].Kind == "tool" && s.timeline[i].CallID == ev.CallID {
+				s.timeline[i].Output = ev.Text
+				s.timeline[i].IsError = ev.IsError
+				if ev.IsError {
+					s.timeline[i].Status = "error"
+				} else {
+					s.timeline[i].Status = "done"
+				}
+				copyItem := s.timeline[i]
+				updated = &copyItem
+				break
+			}
+		}
+		s.mu.Unlock()
+		if updated != nil {
+			s.broker.Publish(webui.Event{Type: "item_upsert", Data: *updated})
+		}
+	}
+}
+
+func (s *webChatSession) handleProviderEvent(ev provider.Event) {
+	switch ev.Type {
+	case "attempt_start":
+		s.mu.Lock()
+		s.activeAttemptID = ev.AttemptID
+		s.mu.Unlock()
+
+	case "assistant_delta":
+		kind := "assistant"
+		if ev.Phase == "commentary" {
+			kind = "commentary"
+		}
+		s.mu.Lock()
+		idx := -1
+		for i := len(s.timeline) - 1; i >= 0; i-- {
+			if s.timeline[i].MessageID == ev.MessageID && s.timeline[i].Kind == kind {
+				idx = i
+				break
+			}
+		}
+		var itemID string
+		if idx == -1 {
+			itemID = s.nextID(kind)
+			item := webui.TimelineItem{
+				ID:        itemID,
+				Kind:      kind,
+				Timestamp: time.Now().UTC(),
+				MessageID: ev.MessageID,
+				Text:      ev.Text,
+				Streaming: true,
+				Status:    "streaming",
+			}
+			s.timeline = append(s.timeline, item)
+			if ev.AttemptID != "" {
+				s.attemptItems[ev.AttemptID] = append(s.attemptItems[ev.AttemptID], itemID)
+			}
+			s.mu.Unlock()
+			s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
+			return
+		}
+		s.timeline[idx].Text += ev.Text
+		itemID = s.timeline[idx].ID
+		s.mu.Unlock()
+		s.broker.Publish(webui.Event{
+			Type: "assistant_delta",
+			Data: map[string]any{
+				"id":         itemID,
+				"message_id": ev.MessageID,
+				"kind":       kind,
+				"delta":      ev.Text,
+			},
+		})
+
+	case "assistant_end":
+		s.mu.Lock()
+		var updated *webui.TimelineItem
+		for i := len(s.timeline) - 1; i >= 0; i-- {
+			if s.timeline[i].MessageID == ev.MessageID {
+				s.timeline[i].Streaming = false
+				s.timeline[i].Status = ev.Status
+				copyItem := s.timeline[i]
+				updated = &copyItem
+				break
+			}
+		}
+		s.mu.Unlock()
+		if updated != nil {
+			s.broker.Publish(webui.Event{Type: "item_upsert", Data: *updated})
+		}
+
+	case "attempt_end":
+		if ev.Status == "interrupted" || ev.Status == "failed" {
+			s.mu.Lock()
+			ids := s.attemptItems[ev.AttemptID]
+			delete(s.attemptItems, ev.AttemptID)
+			if len(ids) > 0 {
+				drop := make(map[string]bool, len(ids))
+				for _, id := range ids {
+					drop[id] = true
+				}
+				filtered := s.timeline[:0]
+				for _, it := range s.timeline {
+					if drop[it.ID] {
+						continue
+					}
+					filtered = append(filtered, it)
+				}
+				s.timeline = filtered
+			}
+			s.mu.Unlock()
+			if len(ids) > 0 {
+				s.broker.Publish(webui.Event{Type: "state", Data: s.Snapshot()})
+			}
+		} else {
+			s.mu.Lock()
+			delete(s.attemptItems, ev.AttemptID)
+			s.mu.Unlock()
+		}
+
+	case "tool_call":
+		desc := strings.Join(tools.DescribeCall(ev.Name, ev.Input), "; ")
+		s.mu.Lock()
+		item := webui.TimelineItem{
+			ID:          s.nextID("tool"),
+			Kind:        "tool",
+			Timestamp:   time.Now().UTC(),
+			CallID:      ev.CallID,
+			Name:        ev.Name,
+			Description: desc,
+			Input:       append(json.RawMessage(nil), ev.Input...),
+			Status:      "running",
+		}
+		s.timeline = append(s.timeline, item)
+		if ev.AttemptID != "" {
+			s.attemptItems[ev.AttemptID] = append(s.attemptItems[ev.AttemptID], item.ID)
+		}
+		s.mu.Unlock()
+		s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
+
+	case "hosted_action":
+		s.appendItem(webui.TimelineItem{
+			Kind: "hosted_action",
+			Name: ev.Name,
+			Text: ev.Text,
+		})
+	}
+}
+
+func (s *webChatSession) handleMemoryRecall(bytes int, summary, _ string) {
+	used := bytes > 0
+	s.mu.Lock()
+	s.lastMemoryUsed = used
+	s.lastMemoryBytes = bytes
+	s.lastMemorySummary = summary
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{
+		Type: "memory_recall",
+		Data: map[string]any{
+			"used":    used,
+			"bytes":   bytes,
+			"summary": summary,
+		},
+	})
+}
+
+func (s *webChatSession) handleTurnStats(stats provider.Stats, elapsed time.Duration) {
+	ts := &webui.TurnStats{
+		Attempts:      stats.Attempts,
+		Completed:     stats.Completed,
+		UsageReports:  stats.UsageReports,
+		InTokens:      stats.In,
+		CachedTokens:  stats.Cached,
+		OutTokens:     stats.Out,
+		ThinkTokens:   stats.Think,
+		ContextTokens: stats.Context,
+		WindowTokens:  stats.Window,
+		TTFTMs:        stats.TTFT.Milliseconds(),
+		ElapsedMs:     elapsed.Milliseconds(),
+		Summary:       turnStatistics(stats, elapsed, s.chat != nil && s.chat.learn != nil),
+	}
+	s.mu.Lock()
+	s.lastStats = ts
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{Type: "stats", Data: ts})
+}
+
+func (s *webChatSession) hydrateFromHistory(id string, p provider.Provider) {
+	archivePath := filepath.Join(session.Folder(), id+".jsonl")
+	if f, err := os.Open(archivePath); err == nil {
+		defer f.Close()
+		var records []session.ArchiveRecord
+		if err := session.ReadArchive(f, func(rec session.ArchiveRecord) error {
+			records = append(records, rec)
+			return nil
+		}); err == nil && len(records) > 0 {
+			s.replayArchiveRecords(records)
+			return
+		}
+	}
+	// Fallback for legacy sessions without a JSONL event archive.
+	p.Replay(&webReplayOutput{s: s})
+}
+
+func (s *webChatSession) replayArchiveRecords(records []session.ArchiveRecord) {
+	// Identify failed/interrupted attempts so rolled-back partials are skipped.
+	rolledBack := map[string]bool{}
+	for _, r := range records {
+		if r.Type == "attempt_end" && (r.Status == "failed" || r.Status == "interrupted") && r.AttemptID != "" {
+			rolledBack[r.AttemptID] = true
+		}
+	}
+	for _, r := range records {
+		if r.AttemptID != "" && rolledBack[r.AttemptID] {
+			continue
+		}
+		switch r.Type {
+		case "user_message":
+			if strings.HasPrefix(r.Text, "[from kh:") {
+				continue
+			}
+			s.timeline = append(s.timeline, webui.TimelineItem{
+				ID:        s.nextID("user"),
+				Kind:      "user",
+				Timestamp: r.Timestamp,
+				Text:      r.Text,
+			})
+		case "assistant_delta":
+			kind := "assistant"
+			if r.Phase == "commentary" {
+				kind = "commentary"
+			}
+			idx := -1
+			for i := len(s.timeline) - 1; i >= 0; i-- {
+				if s.timeline[i].MessageID == r.MessageID && s.timeline[i].Kind == kind {
+					idx = i
+					break
+				}
+			}
+			if idx == -1 {
+				s.timeline = append(s.timeline, webui.TimelineItem{
+					ID:        s.nextID(kind),
+					Kind:      kind,
+					Timestamp: r.Timestamp,
+					MessageID: r.MessageID,
+					Text:      r.Text,
+					Status:    "completed",
+				})
+			} else {
+				s.timeline[idx].Text += r.Text
+			}
+		case "assistant_end":
+			for i := len(s.timeline) - 1; i >= 0; i-- {
+				if s.timeline[i].MessageID == r.MessageID {
+					s.timeline[i].Status = r.Status
+					s.timeline[i].Streaming = false
+					break
+				}
+			}
+		case "tool_call":
+			desc := strings.Join(tools.DescribeCall(r.Name, r.Input), "; ")
+			s.timeline = append(s.timeline, webui.TimelineItem{
+				ID:          s.nextID("tool"),
+				Kind:        "tool",
+				Timestamp:   r.Timestamp,
+				CallID:      r.CallID,
+				Name:        r.Name,
+				Description: desc,
+				Input:       append(json.RawMessage(nil), r.Input...),
+				Status:      "done",
+			})
+		case "tool_result":
+			for i := len(s.timeline) - 1; i >= 0; i-- {
+				if s.timeline[i].Kind == "tool" && s.timeline[i].CallID == r.CallID {
+					s.timeline[i].Output = r.Text
+					s.timeline[i].IsError = r.IsError
+					if r.IsError {
+						s.timeline[i].Status = "error"
+					} else {
+						s.timeline[i].Status = "done"
+					}
+					break
+				}
+			}
+		case "hosted_action":
+			s.timeline = append(s.timeline, webui.TimelineItem{
+				ID:        s.nextID("hosted"),
+				Kind:      "hosted_action",
+				Timestamp: r.Timestamp,
+				Name:      r.Name,
+				Text:      r.Text,
+			})
+		}
+	}
+}
+
+type webReplayOutput struct{ s *webChatSession }
+
+func (w *webReplayOutput) Query(text string) {
+	if strings.HasPrefix(text, "[from kh:") {
+		return
+	}
+	w.s.timeline = append(w.s.timeline, webui.TimelineItem{ID: w.s.nextID("user"), Kind: "user", Text: text})
+}
+func (w *webReplayOutput) Reply(text string) {
+	w.s.timeline = append(w.s.timeline, webui.TimelineItem{ID: w.s.nextID("assistant"), Kind: "assistant", Text: strings.TrimRight(text, "\n"), Status: "completed"})
+}
+func (w *webReplayOutput) Commentary(text string) {
+	w.s.timeline = append(w.s.timeline, webui.TimelineItem{ID: w.s.nextID("commentary"), Kind: "commentary", Text: strings.TrimRight(text, "\n"), Status: "completed"})
+}
+func (w *webReplayOutput) Action(text string) {
+	w.s.timeline = append(w.s.timeline, webui.TimelineItem{ID: w.s.nextID("action"), Kind: "action", Text: text})
+}
+func (w *webReplayOutput) Notice(text string) {
+	w.s.timeline = append(w.s.timeline, webui.TimelineItem{ID: w.s.nextID("notice"), Kind: "notice", Text: text})
+}
+
+type webLineWriter struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	emit func(string)
+}
+
+func (w *webLineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	for {
+		b := w.buf.Bytes()
+		idx := bytes.IndexByte(b, '\n')
+		if idx < 0 {
+			break
+		}
+		line := strings.TrimSpace(string(b[:idx]))
+		w.buf.Next(idx + 1)
+		if line != "" && w.emit != nil {
+			w.emit(line)
+		}
+	}
+	return len(p), nil
+}
+
+func validateDataURLImage(dataURL string) (string, error) {
+	const prefix = "data:"
+	if !strings.HasPrefix(dataURL, prefix) {
+		return "", fmt.Errorf("image must be a base64 data URL")
+	}
+	comma := strings.IndexByte(dataURL, ',')
+	if comma < 0 || !strings.Contains(dataURL[:comma], ";base64") {
+		return "", fmt.Errorf("image must use base64 encoding")
+	}
+	raw, err := base64.StdEncoding.DecodeString(dataURL[comma+1:])
+	if err != nil {
+		return "", fmt.Errorf("invalid base64 image: %w", err)
+	}
+	return image.Encode(raw)
+}
+
+func randomShortID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func detectGitBranch(cwd string) string {
+	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = cwd
+	b, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func validReasoningEffort(e string) bool {
+	switch strings.ToLower(strings.TrimSpace(e)) {
+	case "none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
+		return true
+	default:
+		return false
+	}
+}
+
+func previewLine(text string, maxRunes int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}

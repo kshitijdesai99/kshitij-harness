@@ -32,6 +32,51 @@ func agentCommand(args []string, cfg config.Config) error {
 	return err
 }
 
+func delegateTool(cfg config.Config, action func(string), policy *tools.ApprovalPolicy) tools.Tool {
+	spawning := make(chan struct{}, 1)
+	return tools.Delegate(func(ctx context.Context, req tools.DelegateRequest) (string, error) {
+		select {
+		case spawning <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		defer func() { <-spawning }()
+
+		args := []string{"spawn"}
+		if req.Reuse {
+			args = append(args, "--reuse")
+		}
+		task := req.Task
+		if req.Handoff != nil {
+			b, err := json.Marshal(req.Handoff)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, "--handoff")
+			task = string(b)
+		}
+		args = append(args, req.Name, task)
+
+		active := cfg
+		if policy != nil {
+			active.Auto = policy.Auto()
+		}
+		for key, field := range map[string]*string{"KH_PROVIDER": &active.Provider, "KH_MODEL": &active.Model, "KH_EFFORT": &active.Effort} {
+			if value := os.Getenv(key); value != "" {
+				*field = value
+			}
+		}
+		out, err := agentOperation(ctx, args, active)
+		if err != nil {
+			return "", err
+		}
+		if action != nil {
+			action(out)
+		}
+		return out + "\nWorker is running asynchronously in the background and will automatically notify you when done. Do NOT call agents wait; end your turn now (or continue independent work) and wait for the completion notification.", nil
+	})
+}
+
 func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPolicy) tools.Tool {
 	// Serialize this chat's spawns, including parallel tool calls. Reads and
 	// messages need not wait for a model request or the spawned task to finish.
@@ -141,6 +186,14 @@ func (e *ecosystemRuntime) agentTransport(ctx context.Context, args []string, cf
 		if err != nil {
 			return "", err
 		}
+		reservation, ok := ctx.Value(spawnReservationKey{}).(ecosystem.Reservation)
+		if !ok {
+			return "", fmt.Errorf("spawn requires an ecosystem reservation")
+		}
+		attempt, _ := ctx.Value(spawnAttemptKey{}).(*spawnAttempt)
+		if useHeadlessWorkers() {
+			return e.spawnHeadlessWorker(ctx, spawn, cfg, reservation, attempt)
+		}
 		args = []string{"spawn", spawn.name, spawn.task}
 		keep := spawn.keep
 		parent := e.self.Address
@@ -195,13 +248,8 @@ func (e *ecosystemRuntime) agentTransport(ctx context.Context, args []string, cf
 			command = append(command, "--task-handoff", string(b))
 		}
 		command = append(command, args[2])
-		reservation, ok := ctx.Value(spawnReservationKey{}).(ecosystem.Reservation)
-		if !ok {
-			return "", fmt.Errorf("spawn requires an ecosystem reservation")
-		}
 		// Ignore cancellation during the short tmux launch: killing the tmux
 		// client leaves creation ambiguous and cannot justify releasing a slot.
-		attempt, _ := ctx.Value(spawnAttemptKey{}).(*spawnAttempt)
 		if attempt != nil {
 			attempt.attempted = true
 		}
@@ -263,6 +311,25 @@ func (e *ecosystemRuntime) agentTransport(ctx context.Context, args []string, cf
 			return "", fmt.Errorf("%s has no live receiver", receiver.Address)
 		}
 		pane := receiver.Pane.PaneID
+		if isHeadlessPane(pane) {
+			meta, err := fetchHeadlessMeta(ctx, receiver)
+			if err != nil {
+				return "", err
+			}
+			if !meta.PeerInput {
+				return "", fmt.Errorf("%s is not ready for isolated peer input; wait if it is starting", args[1])
+			}
+			status, err := e.store.TaskStatus(ctx, receiver.ID)
+			if err != nil {
+				return "", err
+			}
+			if status.Reusable {
+				err := e.sendWorkerControl(ctx, receiver, terminal.TaskControl{Kind: "message", Generation: status.Lease.Generation, Message: "[from " + e.self.Address + "] " + args[2]})
+				return "sent to " + args[1], err
+			}
+			err = postHeadlessJSON(ctx, receiver, "/peer", map[string]string{"message": "[from " + e.self.Address + "] " + args[2]})
+			return "sent to " + args[1], err
+		}
 		// Never fall back to raw keys: a legacy receiver would append them to
 		// the human draft. The PID also rejects markers left by a crashed chat.
 		capability, err := tmuxContext(ctx, "display-message", "-p", "-t", pane, "#{@kh_peer_input}")
@@ -390,6 +457,10 @@ func openChatPane(ctx context.Context, cfg config.Config, c *chat, fork bool) (s
 // Advertise only a live terminal receiver, not redirected children sharing its
 // pane environment. Clear only our own marker; PID checks reject crashed chats.
 func setPeerInput(active bool) error {
+	if currentEcosystem != nil && currentEcosystem.headlessInput != nil {
+		currentEcosystem.headlessInput.SetPeerInput(active)
+		return nil
+	}
 	if os.Getenv("TMUX") == "" || !readline.IsTerminal(int(os.Stdin.Fd())) || !readline.IsTerminal(int(os.Stdout.Fd())) {
 		return nil
 	}

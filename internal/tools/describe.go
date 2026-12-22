@@ -49,10 +49,19 @@ func DescribeCall(name string, input json.RawMessage) []string {
 		if args.Path != "" {
 			return []string{"view_image " + args.Path}
 		}
+	case "generate_image":
+		if args.Path != "" {
+			return []string{"generate_image " + args.Path}
+		}
+		return []string{"generate_image"}
 	case "visual":
 		return []string{strings.TrimSpace("visual " + args.Action + " " + args.Name)}
 	case "memory":
 		return []string{strings.TrimSpace("memory " + args.Action)}
+	case "delegate":
+		if args.Name != "" {
+			return []string{"delegate " + args.Name}
+		}
 	case "agents":
 		label := strings.TrimSpace("agents " + args.Action)
 		if args.Action == "spawn" && args.Name != "" {

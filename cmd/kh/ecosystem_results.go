@@ -4,9 +4,11 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"kh/internal/terminal"
 )
+
+type agentResultPresenter interface {
+	AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool)
+}
 
 // Capture before any model/tool can spawn children. A new process intentionally
 // skips old publications, including results from a resumed conversation.
@@ -22,7 +24,7 @@ func (e *ecosystemRuntime) captureResultWatermark(ctx context.Context) error {
 
 // The observer belongs to the console lifetime, never a cancellable model turn.
 // Registry failures retain the cursor and retry quietly on the next tick.
-func (e *ecosystemRuntime) startResults(ctx context.Context, ui terminal.Renderer) func() {
+func (e *ecosystemRuntime) startResults(ctx context.Context, ui agentResultPresenter) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {

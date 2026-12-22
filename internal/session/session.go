@@ -53,8 +53,12 @@ func List() []string {
 	for _, folder := range []string{Folder(), legacyDir()} {
 		entries, _ := os.ReadDir(folder)
 		for _, e := range entries {
-			id := strings.TrimSuffix(e.Name(), ".json")
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") && validID.MatchString(id) {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".meta.json") {
+				continue
+			}
+			id := strings.TrimSuffix(name, ".json")
+			if validID.MatchString(id) {
 				seen[id] = true
 			}
 		}

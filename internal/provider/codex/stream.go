@@ -128,6 +128,8 @@ func (c *Client) readStream(r io.Reader) (returned []provider.Call, err error) {
 				hadDelta = true
 			}
 			provider.Reply(c.out, ev.Delta, phase)
+		case "response.image_generation_call.in_progress", "response.image_generation_call.generating":
+			provider.Progress(c.out, "generating image")
 		case "response.output_item.done":
 			if ev.Item == nil {
 				return nil, fmt.Errorf("codex: missing output item")

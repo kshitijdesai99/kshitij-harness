@@ -86,6 +86,31 @@ type LastStepResponder interface{ LastStepResponse() string }
 type ImageAttacher interface{ AttachImage(string) }
 type MemorySetter interface{ SetMemory(string) }
 
+// ImageGenRequest describes a native provider image generation or edit request.
+type ImageGenRequest struct {
+	Prompt       string
+	Size         string   // auto, 1024x1024, 1536x1024, 1024x1536
+	Quality      string   // auto, low, medium, high
+	Background   string   // auto, opaque, transparent
+	OutputFormat string   // png, jpeg, webp
+	InputImages  []string // optional validated image data URLs for editing/reference
+}
+
+// ImageGenResult holds the decoded image bytes produced by a provider's native
+// image generation capability.
+type ImageGenResult struct {
+	Data          []byte
+	Format        string // png, jpeg, webp
+	Size          string
+	RevisedPrompt string
+}
+
+// ImageGenerator lets providers expose native image generation (e.g. OpenAI
+// Responses `image_generation` or Antigravity's built-in image generator).
+type ImageGenerator interface {
+	GenerateImage(ctx context.Context, req ImageGenRequest) (ImageGenResult, error)
+}
+
 // RuntimeContextSetter replaces live host metadata used for requests, but never
 // included in saved history (unlike ContextSetter's user/plugin reference data).
 type RuntimeContextSetter interface{ SetRuntimeContext(string) }
