@@ -4,6 +4,8 @@ Embedded single-binary local browser workspace for kh, with tmux-free headless w
 
 Introduced **2026-12-22**.
 
+![kh Web UI with nested worker delegation and inline image rendering](../web-ui.jpg)
+
 ## Current behavior
 
 Run `kh ui` to start a loopback HTTP + SSE server (default `http://127.0.0.1:4820`, falling back to an ephemeral loopback port) serving the embedded React + Vite frontend from `internal/webui/dist/`.

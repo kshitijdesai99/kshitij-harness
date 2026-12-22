@@ -8,6 +8,8 @@ kh provides both a terminal workflow and an embedded local browser workspace (`k
 
 Start with the [feature index](features/README.md) to see what exists, when it began, and what followed. Each feature page owns its operating instructions, limitations, development history, and source/test evidence.
 
+![kh Web UI with nested worker delegation and inline image rendering](web-ui.jpg)
+
 ![kh terminal showing rendered Markdown responses](sample.png)
 
 ## Setup
