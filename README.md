@@ -1,12 +1,10 @@
 # kh
 
-A lightweight coding harness with agent delegation and a database-backed memory architecture for continuous learning and relevant context retrieval.
+kh is a coding agent harness built in Go. You can use it in the terminal or a local browser to edit code, run commands and delegate work across agents.
 
-You set the direction; the main agent manages the work, delegates implementation and inspection to native headless or tmux workers or external coding tools such as Claude Code, and coordinates verification of their results. Workers execute scoped tasks so routine implementation and inspection stay off the main chat's plate.
+The main agent can assign independent tasks to background workers while you continue the conversation. For example, one worker can investigate a failing test while another reviews a related change. You can inspect each worker’s session in the browser and ask the main agent to verify the results.
 
-kh provides both a terminal workflow and an embedded local browser workspace (`kh ui`), with OpenAI (Codex) and Antigravity (`agy`) providers, shell commands, file edits, native image generation & inspection, shared memory, and non-blocking agent delegation. The manager model is the working philosophy, not a guarantee of automatic delegation.
-
-Start with the [feature index](features/README.md) to see what exists, when it began, and what followed. Each feature page owns its operating instructions, limitations, development history, and source/test evidence.
+kh supports OpenAI Codex and Google Antigravity. You can switch providers between turns in the [Web UI](features/web-ui.md), inspect and generate [images](features/images.md), and recall relevant project knowledge across sessions.
 
 ![kh Web UI with nested worker delegation and inline image rendering](web-ui.jpg)
 
@@ -14,9 +12,7 @@ Start with the [feature index](features/README.md) to see what exists, when it b
 
 ## Setup
 
-Requires Go 1.24+ and Unix with `/bin/bash`. The embedded Web UI (`kh ui`) and headless workers require no tmux; install tmux only if you want tmux-backed terminal agent panes.
-
-From this checkout:
+Build kh from the repository root with Go 1.24 or later on Unix with `/bin/bash`. Install tmux only if you want workers in separate terminal panes. For Google Antigravity, install the `agy` command-line tool first.
 
 ```bash
 go build -o kh ./cmd/kh
@@ -36,31 +32,33 @@ go build -o kh ./cmd/kh
 ./kh -s SESSION_ID              # resume a specific session
 ```
 
-Run `./kh --help` for CLI options or `/help` in chat. See [Web UI](features/web-ui.md), [input](features/input.md), [steering](features/steering.md), [images](features/images.md), and [compaction](features/compaction.md) for chat controls; [saved sessions](features/saved-sessions.md) and [tmux chats](features/tmux-chats.md) explain how to continue work.
+Run `./kh --help` for command-line options or `/help` in chat. You can [redirect an active turn](features/steering.md), [compact a long conversation](features/compaction.md) or [resume a saved session](features/saved-sessions.md). The [feature index](features/README.md) covers [input](features/input.md), [tmux chats](features/tmux-chats.md) and other controls.
 
 ## Updates
 
-Session startup rebuilds from local sources; already-running chats keep their current build. See [rebuild and updates](features/startup-rebuild.md) for requirements, controls, and restart instructions, and [dated release notes](release-notes/) for changes.
+New sessions rebuild kh from local source. Open chats keep their current build. See [rebuild and updates](features/startup-rebuild.md) for requirements, controls, and restart instructions, and [dated release notes](release-notes/) for changes.
 
 ## Configuration and safety
 
-Optionally create `~/.kh/config.json`, specifying only overrides:
+To change the defaults, add the settings you want to override to `~/.kh/config.json`.
 
 ```json
 { "effort": "high" }
 ```
 
-CLI flags override configuration. See [project configuration](features/project-configuration.md) for `.agents`/`.claude` configuration, on-demand skills, local plugins, slash commands, and MCP capabilities (`.agent` remains an alias). Automatic command approval is on by default. Filesystem access is unrestricted by kh and subject to OS permissions, including outside the launch folder. Read [approval controls](features/write-approvals.md) before running autonomous work; use [workspace inspection](features/project-configuration.md#target-workspaces) before working in another target.
+Command-line flags override saved settings. See [project configuration](features/project-configuration.md) for `.agents` and `.claude` directories, skills, local plugins, slash commands and Model Context Protocol (MCP) tools. kh also accepts `.agent` as an alias.
+
+**Commands run with automatic approval by default.** kh can access files anywhere your operating system permissions allow, including outside the launch folder. Review [approval controls](features/write-approvals.md) before delegating work and [inspect the workspace](features/project-configuration.md#target-workspaces) when targeting another project.
 
 ## Memory and agents
 
 ![Memory overview: recall for answers and selective background learning](diagrams/memory-architecture.svg)
 
-[Memory overview SVG](diagrams/memory-architecture.svg): answers use relevant recall; opt-in learning saves useful lessons separately. See [architecture](features/architecture.md) for system boundaries.
+The [memory overview](diagrams/memory-architecture.svg) shows how kh retrieves knowledge and learns from conversations.
 
-kh retrieves useful knowledge with provenance and can learn selectively from conversations when opted in. Runtime notes and reusable procedures live in the database, separately from chat history and these docs. See [knowledge storage](features/knowledge-store.md), [learning](features/learning-hooks.md), [retrieval](features/keyword-recall.md), and [procedures](features/procedure-loading.md). Keyword search works without model downloads; hybrid retrieval is optional.
+kh stores [versioned notes](features/knowledge-store.md) and [reusable procedures](features/procedure-loading.md) in SQLite, separately from chat history. Before each reply, it prioritises critical notes and retrieves relevant context within a token budget. [Keyword search](features/keyword-recall.md) works without model downloads. [Hybrid retrieval](features/hybrid-retrieval.md) and [background learning](features/learning-hooks.md) are optional.
 
-Ask kh to delegate independent work, then integrate and verify the results. See [native agents](features/native-agents.md) for coordination and [external coding CLIs](features/external-clis.md) for shell-based integration.
+Ask the main agent to delegate when you want parallel work. [Native workers](features/native-agents.md) share project files, so coordinate changes to the same files. You can also use [external coding tools](features/external-clis.md) such as Claude Code.
 
 ## Contributing
 
