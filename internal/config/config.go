@@ -131,7 +131,11 @@ func Save(c Config) error {
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	return writeConfig(c)
+}
+
+func writeConfig(value any) error {
+	b, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -184,6 +188,23 @@ func Load() (Config, error) {
 // Set writes one key to the config file and keeps everything else in it, so
 // a /model or /effort switch sticks for every session.
 func Set(key string, v any) error {
+	return setFields(map[string]any{key: v})
+}
+
+// SetModelSelection persists a provider and its settings together, keeping
+// omitted preferences and unrelated config keys intact.
+func SetModelSelection(provider, model, effort string) error {
+	fields := map[string]any{"provider": provider}
+	if model != "" {
+		fields["model"] = model
+	}
+	if effort != "" {
+		fields["effort"] = effort
+	}
+	return setFields(fields)
+}
+
+func setFields(fields map[string]any) error {
 	path := filepath.Join(Dir(), "config.json")
 	m := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil {
@@ -195,10 +216,11 @@ func Set(key string, v any) error {
 	for _, retired := range []string{"sandbox", "writable", "auto_write"} {
 		delete(m, retired)
 	}
-	m[key] = v
-	b, _ := json.MarshalIndent(m, "", "  ")
+	for key, v := range fields {
+		m[key] = v
+	}
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	return writeConfig(m)
 }

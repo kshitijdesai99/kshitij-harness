@@ -335,15 +335,9 @@ func (a *webApp) startWorkerPoller(ctx context.Context) func() {
 }
 
 func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*webChatSession, error) {
-	cfg := a.baseCfg
-	if latest, err := config.Load(); err == nil {
-		cfg.Auto = latest.Auto
-		cfg.MemoryHybrid = latest.MemoryHybrid
-		if !resuming && backend.Normalize(latest.Provider) == backend.Normalize(cfg.Provider) {
-			cfg.Model = latest.Model
-			cfg.Effort = latest.Effort
-		}
-	}
+	a.mu.Lock()
+	cfg, initial := a.baseCfg, a.session == nil
+	a.mu.Unlock()
 	cfg.Provider = backend.Normalize(cfg.Provider)
 
 	var saved session.Record
@@ -356,9 +350,32 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		if err != nil {
 			return nil, err
 		}
-		cfg.Provider = saved.Provider
+		if savedProvider := backend.Normalize(saved.Provider); savedProvider != cfg.Provider {
+			cfg.Provider = savedProvider
+			cfg.Model, cfg.Effort = config.Defaults.Model, config.Defaults.Effort
+			if savedProvider == "antigravity" {
+				cfg.Model = "" // let the adapter choose its default
+			}
+			initial = false
+		}
 	} else {
 		saved.Identity = session.NewIdentity("", a.eco.self.Name)
+	}
+
+	// Launch flags apply to the initial chat. Later switches follow shared
+	// settings only when they belong to the destination provider.
+	seen := a.fromFile
+	applySettings := false
+	if latest, err := config.Load(); err == nil {
+		seen = latest
+		cfg.Auto = latest.Auto
+		cfg.MemoryHybrid = latest.MemoryHybrid
+		if backend.Normalize(latest.Provider) == cfg.Provider {
+			if !initial {
+				cfg.Model, cfg.Effort = latest.Model, latest.Effort
+			}
+			applySettings = true
+		}
 	}
 
 	ws := newWebChatSession(a.broker)
@@ -491,6 +508,10 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 			}
 			return nil, err
 		}
+		// Some checkpoints also restore a historical model and effort.
+		if applySettings {
+			p.Use(cfg.Model, cfg.Effort)
+		}
 		ws.hydrateFromHistory(id, p)
 	}
 
@@ -546,7 +567,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		tools:          dispatch,
 		bootstrap:      bootstrap,
 		logicalCall:    registry.LogicalCall,
-		seen:           a.fromFile,
+		seen:           seen,
 		policy:         policy,
 		noSignalCancel: true,
 		onTurnEvent:    ws.handleTurnEvent,
@@ -983,16 +1004,8 @@ func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateReq
 					targetEffort = embedded
 				}
 			}
-			if err := config.Set("provider", targetProvider); err != nil {
+			if err := config.SetModelSelection(targetProvider, targetModel, targetEffort); err != nil {
 				return webui.StateSnapshot{}, err
-			}
-			if err := config.Set("model", targetModel); err != nil {
-				return webui.StateSnapshot{}, err
-			}
-			if targetEffort != "" {
-				if err := config.Set("effort", targetEffort); err != nil {
-					return webui.StateSnapshot{}, err
-				}
 			}
 			if req.Auto != nil {
 				if err := config.Set("auto", *req.Auto); err != nil {
@@ -1041,6 +1054,12 @@ func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateReq
 	if err := sess.UpdateSettings(req); err != nil {
 		return webui.StateSnapshot{}, err
 	}
+	if req.Model != nil || req.Effort != nil {
+		a.mu.Lock()
+		a.baseCfg.Provider = sess.chat.backend
+		a.baseCfg.Model, a.baseCfg.Effort = sess.chat.model.Use("", "")
+		a.mu.Unlock()
+	}
 	snap := a.Snapshot(ctx)
 	a.broker.Publish(webui.Event{Type: "state", Data: snap})
 	a.publishSessions()
@@ -1069,7 +1088,9 @@ func (a *webApp) Compact(ctx context.Context) error {
 }
 
 func (a *webApp) ListSessions(ctx context.Context) ([]webui.SessionSummary, error) {
-	sess := a.currentSession()
+	a.mu.Lock()
+	sess, baseCfg := a.session, a.baseCfg
+	a.mu.Unlock()
 	activeID := ""
 	activeTitle := ""
 	if sess != nil && sess.chat != nil {
@@ -1121,7 +1142,7 @@ func (a *webApp) ListSessions(ctx context.Context) ([]webui.SessionSummary, erro
 						parentRootID = strings.TrimPrefix(saved.Identity.Parent, "kh:")
 					}
 				}
-				c := a.baseCfg
+				c := baseCfg
 				c.Provider = saved.Provider
 				if p, err := backend.New(c, nil, nil); err == nil && p.Load(saved.State) == nil {
 					if r, ok := p.(provider.LastResponder); ok {
@@ -2052,28 +2073,43 @@ func (s *webChatSession) UpdateSettings(req webui.SettingsUpdateRequest) error {
 	if s.chat == nil {
 		return fmt.Errorf("no active chat")
 	}
+	var model, effort string
 	if req.Model != nil {
-		m := strings.TrimSpace(*req.Model)
-		if m != "" {
-			if err := config.Set("model", m); err != nil {
-				return err
-			}
-			s.chat.model.Use(m, "")
-			s.chat.seen.Model = m
-		}
+		model = strings.TrimSpace(*req.Model)
 	}
 	if req.Effort != nil {
-		e := strings.TrimSpace(*req.Effort)
-		if e != "" {
-			if !validReasoningEffort(e) {
-				return fmt.Errorf("invalid reasoning effort %q", e)
-			}
-			if err := config.Set("effort", e); err != nil {
-				return err
-			}
-			s.chat.model.Use("", e)
-			s.chat.seen.Effort = e
+		effort = strings.TrimSpace(*req.Effort)
+		if effort != "" && !validReasoningEffort(effort) {
+			return fmt.Errorf("invalid reasoning effort %q", effort)
 		}
+	}
+	if model != "" || effort != "" {
+		latest, err := config.Load()
+		if err != nil {
+			return err
+		}
+		// A resumed chat can differ from the configured provider. In that
+		// case fill omitted fields from this chat, not the other provider.
+		if backend.Normalize(latest.Provider) != s.chat.backend {
+			currentModel, currentEffort := s.chat.model.Use("", "")
+			if model == "" {
+				model = currentModel
+			}
+			if effort == "" {
+				effort = currentEffort
+			}
+		}
+		if err := config.SetModelSelection(s.chat.backend, model, effort); err != nil {
+			return err
+		}
+		s.chat.model.Use(model, effort)
+		if model != "" {
+			s.chat.seen.Model = model
+		}
+		if effort != "" {
+			s.chat.seen.Effort = effort
+		}
+		s.chat.seen.Provider = s.chat.backend
 	}
 	if req.Auto != nil {
 		if err := config.Set("auto", *req.Auto); err != nil {
