@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileCode2,
   FolderSearch,
   Globe,
@@ -18,12 +19,17 @@ import {
   Wrench,
 } from 'lucide-react'
 import type { TimelineItem } from '../types'
+import { resolveLocalUrl } from './MarkdownContent'
 
 function toolIcon(name?: string) {
   switch (name) {
     case 'bash':
+    case 'run_command':
       return <Terminal size={14} />
     case 'edit':
+    case 'edit_file':
+    case 'write_file':
+    case 'read_file':
       return <FileCode2 size={14} />
     case 'delegate':
     case 'agents':
@@ -38,19 +44,98 @@ function toolIcon(name?: string) {
       return <BarChart2 size={14} />
     case 'enable_web_search':
     case 'web_search':
+    case 'search_web':
       return <Globe size={14} />
     default:
       return <Wrench size={14} />
   }
 }
 
+function parseInputObject(input: unknown): Record<string, unknown> | null {
+  if (!input) return null
+  if (typeof input === 'string') {
+    const trimmed = input.trim()
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>
+        }
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+  if (typeof input === 'object' && !Array.isArray(input)) {
+    return input as Record<string, unknown>
+  }
+  return null
+}
+
+function getCommand(obj: Record<string, unknown> | null): string {
+  if (!obj) return ''
+  if (typeof obj.CommandLine === 'string' && obj.CommandLine.trim()) {
+    return obj.CommandLine.trim()
+  }
+  if (typeof obj.command === 'string' && obj.command.trim()) {
+    return obj.command.trim()
+  }
+  return ''
+}
+
+function getFilePath(obj: Record<string, unknown> | null): string {
+  if (!obj) return ''
+  if (typeof obj.Path === 'string' && obj.Path.trim()) {
+    return obj.Path.trim()
+  }
+  if (typeof obj.path === 'string' && obj.path.trim()) {
+    return obj.path.trim()
+  }
+  return ''
+}
+
+function getLineSuffix(obj: Record<string, unknown> | null): string {
+  if (!obj) return ''
+  const start =
+    typeof obj.StartLine === 'number'
+      ? obj.StartLine
+      : typeof obj.start_line === 'number'
+        ? obj.start_line
+        : undefined
+  const end =
+    typeof obj.EndLine === 'number'
+      ? obj.EndLine
+      : typeof obj.end_line === 'number'
+        ? obj.end_line
+        : undefined
+  if (start !== undefined && start > 0) {
+    if (end !== undefined && end >= start) {
+      return `:${start}-${end}`
+    }
+    return `:${start}`
+  }
+  return ''
+}
+
+function getQuery(obj: Record<string, unknown> | null): string {
+  if (!obj) return ''
+  if (typeof obj.Query === 'string' && obj.Query.trim()) {
+    return obj.Query.trim()
+  }
+  if (typeof obj.query === 'string' && obj.query.trim()) {
+    return obj.query.trim()
+  }
+  return ''
+}
+
 function formatInput(name: string | undefined, input: unknown): string {
   if (!input) return ''
-  if (typeof input === 'string') return input
-  if (typeof input === 'object' && input !== null) {
-    const obj = input as Record<string, unknown>
-    if (name === 'bash' && typeof obj.command === 'string') {
-      return obj.command
+  const obj = parseInputObject(input)
+  if (obj) {
+    if (name === 'bash' || name === 'run_command') {
+      const cmd = getCommand(obj)
+      if (cmd) return cmd
     }
     try {
       return JSON.stringify(obj, null, 2)
@@ -58,28 +143,53 @@ function formatInput(name: string | undefined, input: unknown): string {
       return String(input)
     }
   }
+  if (typeof input === 'string') return input
   return String(input)
 }
 
-function summarizeInput(item: TimelineItem): string {
-  if (item.description) return item.description
-  if (item.input && typeof item.input === 'object' && item.input !== null) {
-    const obj = item.input as Record<string, unknown>
-    if (typeof obj.command === 'string') return obj.command
-    if (typeof obj.path === 'string') return obj.path
-    if (typeof obj.action === 'string') return obj.action
-    if (typeof obj.name === 'string') return obj.name
+export function formatDuration(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
+  const mins = Math.floor(ms / 60000)
+  const secs = Math.round((ms % 60000) / 1000)
+  return `${mins}m ${secs}s`
+}
+
+export function summarizeInput(item: TimelineItem): string {
+  const obj = parseInputObject(item.input)
+  if (obj) {
+    const cmd = getCommand(obj)
+    if (cmd) return `$ ${cmd}`
+    const path = getFilePath(obj)
+    if (path) return `${path}${getLineSuffix(obj)}`
+    const query = getQuery(obj)
+    if (query) return query
   }
-  return item.name || 'tool'
+  if (item.description && item.description !== `tool ${item.name || ''}`) {
+    return item.description
+  }
+  if (obj) {
+    if (typeof obj.action === 'string' && obj.action) return obj.action
+    if (typeof obj.name === 'string' && obj.name) return obj.name
+  }
+  return item.description || item.name || 'tool'
 }
 
 export function ToolCard({ item }: { item: TimelineItem }) {
   const [expanded, setExpanded] = useState(item.is_error || false)
   const [copied, setCopied] = useState(false)
 
+  const parsedInput = parseInputObject(item.input)
+  const isCommandTool = item.name === 'bash' || item.name === 'run_command'
+  const filePath = getFilePath(parsedInput)
+  const lineSuffix = getLineSuffix(parsedInput)
+  const fileUrl = filePath ? resolveLocalUrl(filePath) : undefined
+
   const summary = summarizeInput(item)
   const formattedIn = formatInput(item.name, item.input)
   const status = item.status || 'done'
+  const duration = formatDuration(item.duration_ms)
 
   const copyOutput = async () => {
     if (!item.output) return
@@ -108,6 +218,7 @@ export function ToolCard({ item }: { item: TimelineItem }) {
         <span className="tool-summary" title={summary}>
           {summary}
         </span>
+        {duration && <span className="tool-duration">{duration}</span>}
         <span className="tool-state">
           {status === 'running' && <Loader2 size={14} className="spin" />}
           {status === 'done' && <CheckCircle2 size={14} className="state-ok" />}
@@ -116,10 +227,30 @@ export function ToolCard({ item }: { item: TimelineItem }) {
       </button>
       {expanded && (
         <div className="tool-card-body">
+          {filePath && fileUrl && (
+            <div className="tool-section">
+              <div className="tool-section-label">File</div>
+              <div className="tool-file-row">
+                <span className="tool-file-path" title={filePath}>
+                  {filePath}
+                  {lineSuffix}
+                </span>
+                <a
+                  href={fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mini-copy-btn tool-open-file-link"
+                >
+                  <ExternalLink size={12} />
+                  <span>Open file</span>
+                </a>
+              </div>
+            </div>
+          )}
           {formattedIn && (
             <div className="tool-section">
               <div className="tool-section-label">
-                {item.name === 'bash' ? 'Command' : 'Arguments'}
+                {isCommandTool ? 'Command' : 'Arguments'}
               </div>
               <pre className="tool-pre">{formattedIn}</pre>
             </div>

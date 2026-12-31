@@ -25,6 +25,7 @@ export interface TimelineItem {
   input?: unknown
   output?: string
   is_error?: boolean
+  duration_ms?: number
   agent_name?: string
   task_id?: string
   task?: string

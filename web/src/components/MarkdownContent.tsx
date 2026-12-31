@@ -12,20 +12,62 @@ interface MarkdownContentProps {
   onImageClick?: (src: string) => void
 }
 
-function resolveLocalUrl(raw?: string): string | undefined {
+function markdownUrlTransform(url: string, key: string): string {
+  const trimmed = url.trim()
+  if (!trimmed) return ''
+  const normalized = trimmed.replace(/[\u0000-\u001f\u007f]+/g, '').trim().toLowerCase()
+  if (normalized.startsWith('javascript:') || normalized.startsWith('vbscript:')) {
+    return ''
+  }
+  if (normalized.startsWith('data:')) {
+    return key === 'src' && normalized.startsWith('data:image/') ? trimmed : ''
+  }
+  if (
+    normalized.startsWith('http://') ||
+    normalized.startsWith('https://') ||
+    normalized.startsWith('mailto:') ||
+    normalized.startsWith('file://') ||
+    trimmed.startsWith('#') ||
+    trimmed.startsWith('/api/') ||
+    trimmed.startsWith('/')
+  ) {
+    return trimmed
+  }
+  const colon = normalized.indexOf(':')
+  if (colon !== -1) {
+    const slash = normalized.indexOf('/')
+    const question = normalized.indexOf('?')
+    const hash = normalized.indexOf('#')
+    if (
+      (slash === -1 || colon < slash) &&
+      (question === -1 || colon < question) &&
+      (hash === -1 || colon < hash)
+    ) {
+      return ''
+    }
+  }
+  return trimmed
+}
+
+export function resolveLocalUrl(raw?: string): string | undefined {
   if (!raw) return raw
   const trimmed = raw.trim()
+  const lower = trimmed.toLowerCase()
   if (
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('data:') ||
-    trimmed.startsWith('mailto:') ||
+    lower.startsWith('http://') ||
+    lower.startsWith('https://') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('mailto:') ||
     trimmed.startsWith('#') ||
     trimmed.startsWith('/api/')
   ) {
     return trimmed
   }
-  return `/api/file?path=${encodeURIComponent(trimmed)}`
+  const hashIdx = trimmed.indexOf('#')
+  const basePath = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed
+  const fragment = hashIdx >= 0 ? trimmed.slice(hashIdx) : ''
+  if (!basePath) return fragment || undefined
+  return `/api/file?path=${encodeURIComponent(basePath)}${fragment}`
 }
 
 function extractText(node: React.ReactNode): string {
@@ -89,6 +131,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   return (
     <div className={`markdown-body ${streaming ? 'is-streaming' : ''}`}>
       <ReactMarkdown
+        urlTransform={markdownUrlTransform}
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex, [rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{

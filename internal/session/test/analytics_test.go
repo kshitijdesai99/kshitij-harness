@@ -114,3 +114,60 @@ func TestWorkspaceAnalyticsAndTurnStats(t *testing.T) {
 		t.Fatalf("ToolLeaderboard = %+v", got.ToolLeaderboard)
 	}
 }
+
+func TestWorkspaceAnalyticsNormalizesLegacyAntigravityTurnStats(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	sid := "sess-agy-legacy"
+	arch, err := session.OpenArchive(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Legacy pre-fix antigravity turn where InTokens stored uncached-only (< CachedTokens).
+	if err := arch.AppendTurnStats(session.TurnStatsRecord{
+		Provider:     "antigravity",
+		Model:        "gemini-3-flash",
+		InTokens:     200,
+		CachedTokens: 800,
+		OutTokens:    50,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Post-fix antigravity turn where InTokens already includes CachedTokens.
+	if err := arch.AppendTurnStats(session.TurnStatsRecord{
+		Provider:     "antigravity",
+		Model:        "gemini-3-flash",
+		InTokens:     1000,
+		CachedTokens: 800,
+		OutTokens:    60,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := arch.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := session.WorkspaceAnalytics(filepath.Join(session.Folder()), sid)
+	if got.RecordedTurns != 2 {
+		t.Fatalf("RecordedTurns = %d, want 2", got.RecordedTurns)
+	}
+	if got.TotalInTokens != 2000 || got.TotalCachedTokens != 1600 {
+		t.Fatalf("TotalInTokens=%d TotalCachedTokens=%d, want 2000/1600", got.TotalInTokens, got.TotalCachedTokens)
+	}
+	if got.CurrentInTokens != 2000 || got.CurrentCachedTokens != 1600 {
+		t.Fatalf("CurrentInTokens=%d CurrentCachedTokens=%d, want 2000/1600", got.CurrentInTokens, got.CurrentCachedTokens)
+	}
+	if len(got.CurrentRecentTurns) != 2 {
+		t.Fatalf("len(CurrentRecentTurns) = %d, want 2", len(got.CurrentRecentTurns))
+	}
+	if got.CurrentRecentTurns[0].InTokens != 1000 || got.CurrentRecentTurns[0].CachedTokens != 800 {
+		t.Fatalf("recent[0] = %+v, want InTokens=1000 CachedTokens=800", got.CurrentRecentTurns[0])
+	}
+	if got.CurrentRecentTurns[1].InTokens != 1000 || got.CurrentRecentTurns[1].CachedTokens != 800 {
+		t.Fatalf("recent[1] = %+v, want InTokens=1000 CachedTokens=800", got.CurrentRecentTurns[1])
+	}
+}

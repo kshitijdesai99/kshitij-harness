@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,6 +23,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"kh/internal/backend"
 	"kh/internal/config"
@@ -1855,7 +1857,36 @@ func (a *webApp) StopWorker(ctx context.Context, address string, scope string) (
 // can be rendered inline in the Web UI.
 func (a *webApp) ResolveLocalFile(_ context.Context, requestedPath string) (string, error) {
 	p := strings.TrimSpace(requestedPath)
-	p = strings.TrimPrefix(p, "file://")
+	if strings.HasPrefix(strings.ToLower(p), "file://") {
+		if u, err := url.Parse(p); err == nil && strings.EqualFold(u.Scheme, "file") {
+			if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+				return "", fmt.Errorf("unsupported file URL host")
+			}
+			p = u.Path
+		} else {
+			if idx := strings.IndexByte(p, '#'); idx >= 0 {
+				p = p[:idx]
+			}
+			if idx := strings.IndexByte(p, '?'); idx >= 0 {
+				p = p[:idx]
+			}
+			p = p[len("file://"):]
+			if strings.HasPrefix(strings.ToLower(p), "localhost/") {
+				p = p[len("localhost"):]
+			}
+			if unescaped, uerr := url.PathUnescape(p); uerr == nil {
+				p = unescaped
+			}
+		}
+	} else {
+		if idx := strings.IndexByte(p, '#'); idx >= 0 {
+			p = p[:idx]
+		}
+		if idx := strings.IndexByte(p, '?'); idx >= 0 {
+			p = p[:idx]
+		}
+	}
+	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", fmt.Errorf("empty file path")
 	}
@@ -2530,7 +2561,23 @@ func (s *webChatSession) Action(text string) {
 	if text == "" {
 		return
 	}
-	s.appendItem(webui.TimelineItem{Kind: "action", Text: text})
+	s.mu.Lock()
+	if n := len(s.timeline); n > 0 {
+		last := s.timeline[n-1]
+		if last.Kind == "hosted_action" && strings.TrimSpace(last.Text) == text {
+			s.mu.Unlock()
+			return
+		}
+	}
+	item := webui.TimelineItem{
+		ID:        s.nextID("action"),
+		Kind:      "action",
+		Timestamp: time.Now().UTC(),
+		Text:      text,
+	}
+	s.timeline = append(s.timeline, item)
+	s.mu.Unlock()
+	s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
 }
 func (s *webChatSession) Notice(text string) {
 	text = strings.TrimSpace(text)
@@ -2666,26 +2713,39 @@ func (s *webChatSession) handleTurnEvent(ev provider.Event) {
 		s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
 
 	case "tool_result":
-		s.mu.Lock()
-		var updated *webui.TimelineItem
-		for i := len(s.timeline) - 1; i >= 0; i-- {
-			if s.timeline[i].Kind == "tool" && s.timeline[i].CallID == ev.CallID {
-				s.timeline[i].Output = ev.Text
-				s.timeline[i].IsError = ev.IsError
-				if ev.IsError {
-					s.timeline[i].Status = "error"
-				} else {
-					s.timeline[i].Status = "done"
-				}
-				copyItem := s.timeline[i]
-				updated = &copyItem
-				break
+		s.applyToolResult(ev)
+	}
+}
+
+func (s *webChatSession) applyToolResult(ev provider.Event) {
+	s.mu.Lock()
+	var updated *webui.TimelineItem
+	for i := len(s.timeline) - 1; i >= 0; i-- {
+		if s.timeline[i].Kind == "tool" && s.timeline[i].CallID == ev.CallID {
+			s.timeline[i].Output = ev.Text
+			s.timeline[i].IsError = ev.IsError
+			if ev.IsError {
+				s.timeline[i].Status = "error"
+			} else {
+				s.timeline[i].Status = "done"
 			}
+			if ev.DurationMs > 0 {
+				s.timeline[i].DurationMs = ev.DurationMs
+			} else if !s.timeline[i].Timestamp.IsZero() {
+				dur := time.Since(s.timeline[i].Timestamp).Milliseconds()
+				if dur < 0 {
+					dur = 0
+				}
+				s.timeline[i].DurationMs = dur
+			}
+			copyItem := s.timeline[i]
+			updated = &copyItem
+			break
 		}
-		s.mu.Unlock()
-		if updated != nil {
-			s.broker.Publish(webui.Event{Type: "item_upsert", Data: *updated})
-		}
+	}
+	s.mu.Unlock()
+	if updated != nil {
+		s.broker.Publish(webui.Event{Type: "item_upsert", Data: *updated})
 	}
 }
 
@@ -2806,7 +2866,11 @@ func (s *webChatSession) handleProviderEvent(ev provider.Event) {
 			s.attemptItems[ev.AttemptID] = append(s.attemptItems[ev.AttemptID], item.ID)
 		}
 		s.mu.Unlock()
+		s.SetActivity(formatToolActivity(ev.Name, desc))
 		s.broker.Publish(webui.Event{Type: "item_upsert", Data: item})
+
+	case "tool_result":
+		s.applyToolResult(ev)
 
 	case "hosted_action":
 		s.appendItem(webui.TimelineItem{
@@ -2815,6 +2879,60 @@ func (s *webChatSession) handleProviderEvent(ev provider.Event) {
 			Text: ev.Text,
 		})
 	}
+}
+
+func formatToolActivity(name, desc string) string {
+	name = strings.TrimSpace(name)
+	desc = strings.Join(strings.Fields(desc), " ")
+	var label string
+	switch {
+	case desc == "":
+		if name == "" {
+			return "running tool"
+		}
+		label = "running " + name
+	case strings.HasPrefix(desc, "$ "):
+		detail := strings.TrimSpace(strings.TrimPrefix(desc, "$ "))
+		if name != "" && detail != "" {
+			label = "running " + name + ": " + detail
+		} else if name != "" {
+			label = "running " + name
+		} else {
+			label = "running " + detail
+		}
+	case name != "" && (desc == name || strings.HasPrefix(desc, name+" ")):
+		rest := strings.TrimSpace(strings.TrimPrefix(desc, name))
+		if rest != "" {
+			label = "running " + name + ": " + rest
+		} else {
+			label = "running " + name
+		}
+	case strings.HasPrefix(desc, "tool "):
+		detail := strings.TrimSpace(strings.TrimPrefix(desc, "tool "))
+		if detail != "" {
+			label = "running " + detail
+		} else {
+			label = "running tool"
+		}
+	default:
+		if name != "" {
+			label = "running " + name + ": " + desc
+		} else {
+			label = "running " + desc
+		}
+	}
+	return truncateActivity(label, 72)
+}
+
+func truncateActivity(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	if maxRunes == 1 {
+		return "…"
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
 func (s *webChatSession) handleMemoryRecall(bytes int, summary, _ string, trace memory.RecallTrace, elapsed time.Duration) {
@@ -2972,6 +3090,15 @@ func (s *webChatSession) replayArchiveRecords(records []session.ArchiveRecord) {
 						s.timeline[i].Status = "error"
 					} else {
 						s.timeline[i].Status = "done"
+					}
+					if r.DurationMs > 0 {
+						s.timeline[i].DurationMs = r.DurationMs
+					} else if !s.timeline[i].Timestamp.IsZero() && !r.Timestamp.IsZero() {
+						dur := r.Timestamp.Sub(s.timeline[i].Timestamp).Milliseconds()
+						if dur < 0 {
+							dur = 0
+						}
+						s.timeline[i].DurationMs = dur
 					}
 					break
 				}

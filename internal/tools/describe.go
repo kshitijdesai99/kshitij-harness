@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -13,8 +14,9 @@ func CommandLabel(command string) string { return "$ " + command }
 // arbitrary arguments (which may contain secrets or large edit payloads).
 func DescribeCall(name string, input json.RawMessage) []string {
 	var args struct {
-		Command, Path, Action, Address, Name string
-		Edits                                []struct{ Path string }
+		Command, CommandLine, Path, Action, Address, Name, Query string
+		StartLine, EndLine                                       int
+		Edits                                                    []struct{ Path string }
 	}
 	if json.Unmarshal(input, &args) != nil {
 		return []string{toolLabel(name)}
@@ -29,6 +31,29 @@ func DescribeCall(name string, input json.RawMessage) []string {
 	case "bash":
 		if args.Command != "" {
 			return []string{CommandLabel(args.Command)}
+		}
+	case "run_command":
+		if args.CommandLine != "" {
+			return []string{CommandLabel(args.CommandLine)}
+		}
+		if args.Command != "" {
+			return []string{CommandLabel(args.Command)}
+		}
+	case "read_file", "write_file", "edit_file":
+		if args.Path != "" {
+			p := args.Path
+			if args.StartLine > 0 {
+				if args.EndLine >= args.StartLine {
+					p = fmt.Sprintf("%s:%d-%d", p, args.StartLine, args.EndLine)
+				} else {
+					p = fmt.Sprintf("%s:%d", p, args.StartLine)
+				}
+			}
+			return []string{name + " " + p}
+		}
+	case "search_web":
+		if args.Query != "" {
+			return []string{"search_web " + args.Query}
 		}
 	case "edit":
 		var paths []string

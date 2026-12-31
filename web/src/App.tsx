@@ -5,8 +5,9 @@ import {
   ArrowDown,
   Bot,
   Brain,
+  Check,
+  Copy,
   FolderGit2,
-  Globe,
   Info,
   Loader2,
   MessageSquare,
@@ -17,7 +18,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Terminal,
   X,
 } from 'lucide-react'
 import {
@@ -35,6 +35,7 @@ import {
   subscribeEvents,
   updateSettings,
 } from './api'
+import { ActivityGroup } from './components/ActivityGroup'
 import { ApprovalDock } from './components/ApprovalDock'
 import { Composer } from './components/Composer'
 import { MarkdownContent } from './components/MarkdownContent'
@@ -43,7 +44,6 @@ import { ModelPicker } from './components/ModelPicker'
 import { SessionsSidebar } from './components/SessionsSidebar'
 import { SettingsPage, type SettingsSection } from './components/SettingsPage'
 import { StatsPage } from './components/StatsPage'
-import { ToolCard } from './components/ToolCard'
 import { WorkersDrawer } from './components/WorkersDrawer'
 import type {
   ProviderCatalog,
@@ -68,6 +68,45 @@ function folderName(cwd: string): string {
   if (!cwd) return 'workspace'
   const parts = cwd.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] || cwd
+}
+
+function formatActivity(activity?: string): string {
+  if (!activity) return 'working'
+  if (activity === 'tool') return 'running tool'
+  return activity
+}
+
+function isActivityItem(item: TimelineItem): boolean {
+  return (
+    item.kind === 'tool' ||
+    item.kind === 'hosted_action' ||
+    item.kind === 'action'
+  )
+}
+
+type GroupedTimelineEntry =
+  | { type: 'single'; item: TimelineItem }
+  | { type: 'activity'; key: string; items: TimelineItem[] }
+
+function groupTimeline(timeline: TimelineItem[]): GroupedTimelineEntry[] {
+  const entries: GroupedTimelineEntry[] = []
+  for (const item of timeline) {
+    if (isActivityItem(item)) {
+      const prev = entries[entries.length - 1]
+      if (prev && prev.type === 'activity') {
+        prev.items.push(item)
+      } else {
+        entries.push({
+          type: 'activity',
+          key: `activity-${item.id}`,
+          items: [item],
+        })
+      }
+    } else {
+      entries.push({ type: 'single', item })
+    }
+  }
+  return entries
 }
 
 function applySSEEvent(prev: StateSnapshot | null, ev: SSEEvent): StateSnapshot | null {
@@ -380,6 +419,11 @@ export function App() {
     return Math.min(100, Math.round((stats.context_tokens / stats.window_tokens) * 100))
   }, [state?.last_stats])
 
+  const groupedTimeline = useMemo(
+    () => groupTimeline(state?.timeline ?? []),
+    [state?.timeline],
+  )
+
   return (
     <div className="app-root">
       <header className="topbar">
@@ -633,19 +677,23 @@ export function App() {
                 </section>
               )}
 
-              {(state?.timeline ?? []).map((item) => (
-                <TimelineRow
-                  key={item.id}
-                  item={item}
-                  onImageClick={(src) => setLightboxImage(src)}
-                />
-              ))}
+              {groupedTimeline.map((entry) =>
+                entry.type === 'activity' ? (
+                  <ActivityGroup key={entry.key} items={entry.items} />
+                ) : (
+                  <TimelineRow
+                    key={entry.item.id}
+                    item={entry.item}
+                    onImageClick={(src) => setLightboxImage(src)}
+                  />
+                ),
+              )}
 
               {state?.running &&
                 (state.timeline ?? [])[(state.timeline ?? []).length - 1]?.kind !== 'assistant' && (
                   <div className="thinking-row">
                     <Loader2 size={14} className="spin" />
-                    <span>{state.activity || 'working'}…</span>
+                    <span>{formatActivity(state.activity)}…</span>
                   </div>
                 )}
             </div>
@@ -681,7 +729,7 @@ export function App() {
                   {state.running ? (
                     <div className="status-live">
                       <Loader2 size={12} className="spin" />
-                      <span>{state.activity || 'working'}</span>
+                      <span>{formatActivity(state.activity)}</span>
                       <span className="status-sep">·</span>
                       <span className="muted">Type below to steer live</span>
                     </div>
@@ -827,25 +875,9 @@ function TimelineRow({
             streaming={item.streaming}
             onImageClick={onImageClick}
           />
-        </div>
-      )
-
-    case 'tool':
-      return <ToolCard item={item} />
-
-    case 'hosted_action':
-      return (
-        <div className="inline-pill pill-hosted">
-          <Globe size={13} />
-          <span>{item.text}</span>
-        </div>
-      )
-
-    case 'action':
-      return (
-        <div className="inline-pill pill-action">
-          <Terminal size={13} />
-          <span>{item.text}</span>
+          {!item.streaming && item.text && (
+            <CopyMarkdownButton text={item.text} />
+          )}
         </div>
       )
 
@@ -911,4 +943,48 @@ function TimelineRow({
     default:
       return null
   }
+}
+
+function CopyMarkdownButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+    }
+  }, [])
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false)
+        timerRef.current = null
+      }, 1800)
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  return (
+    <div className="msg-actions">
+      <button
+        type="button"
+        className={`copy-md-btn ${copied ? 'is-copied' : ''}`}
+        onClick={() => void handleCopy()}
+        title={copied ? 'Copied' : 'Copy markdown'}
+        aria-label={copied ? 'Copied' : 'Copy markdown'}
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />}
+        {copied && <span>Copied</span>}
+      </button>
+    </div>
+  )
 }

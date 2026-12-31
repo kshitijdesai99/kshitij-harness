@@ -180,6 +180,9 @@ func WorkspaceAnalytics(folder string, currentSessionID ...string) WorkspaceStat
 				if ts.Timestamp.IsZero() {
 					ts.Timestamp = rec.Timestamp
 				}
+				if ts.Provider == "antigravity" && ts.CachedTokens > ts.InTokens {
+					ts.InTokens += ts.CachedTokens
+				}
 				stats.RecordedTurns++
 				stats.TotalInTokens += ts.InTokens
 				stats.TotalCachedTokens += ts.CachedTokens

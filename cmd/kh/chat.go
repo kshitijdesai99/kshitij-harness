@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -363,14 +364,35 @@ func (c *chat) showMemory() {
 	}
 }
 
+// hookConfig builds the config used by background memory hooks, routing the
+// provider to match MemoryModel when it belongs to a different backend than
+// the active chat session.
+func hookConfig(cfg config.Config) config.Config {
+	c := cfg
+	c.WebSearch, c.Effort = false, "low"
+	if cfg.MemoryModel != "" && cfg.MemoryModel != "off" {
+		c.Model = cfg.MemoryModel
+		lower := strings.ToLower(strings.TrimSpace(cfg.MemoryModel))
+		switch {
+		case strings.HasPrefix(lower, "gpt-"),
+			strings.HasPrefix(lower, "o1"),
+			strings.HasPrefix(lower, "o3"),
+			strings.HasPrefix(lower, "o4"),
+			strings.Contains(lower, "codex"):
+			c.Provider = "codex"
+		case strings.HasPrefix(lower, "gemini-"),
+			strings.HasPrefix(lower, "orchestrator"):
+			c.Provider = "antigravity"
+		}
+	}
+	return c
+}
+
 // hookModel makes the cheap, tool-less provider the memory hooks use.
 func hookModel(cfg config.Config) learn.Model {
 	return func(system string, out provider.Output) (provider.Provider, error) {
-		c := cfg
-		c.System, c.WebSearch, c.Effort = system, false, "low"
-		if cfg.MemoryModel != "" && cfg.MemoryModel != "off" {
-			c.Model = cfg.MemoryModel
-		}
+		c := hookConfig(cfg)
+		c.System = system
 		return backend.New(c, nil, out)
 	}
 }

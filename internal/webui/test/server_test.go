@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +35,7 @@ type fakeBackend struct {
 	workerLog   string
 	stoppedAddr string
 	deletedID   string
+	files       map[string]string
 }
 
 func (f *fakeBackend) GetConfig(context.Context) (webui.ConfigPayload, error) {
@@ -198,6 +202,11 @@ func (f *fakeBackend) StopWorker(_ context.Context, address string, _ string) (s
 }
 
 func (f *fakeBackend) ResolveLocalFile(_ context.Context, requestedPath string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if resolved, ok := f.files[requestedPath]; ok {
+		return resolved, nil
+	}
 	return "", http.ErrMissingFile
 }
 
@@ -433,5 +442,56 @@ func (s *streamRecorder) readLine(t *testing.T) string {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SSE line")
 		return ""
+	}
+}
+
+func TestHandleFileServesTextInline(t *testing.T) {
+	dir := t.TempDir()
+	samples := map[string]string{
+		"main.go":   "package main\n\nfunc main() {}\n",
+		"go.mod":    "module example.com/demo\n\ngo 1.24\n",
+		"README.md": "# Demo\n",
+		"Makefile":  "all:\n\techo ok\n",
+	}
+	files := make(map[string]string, len(samples)+1)
+	for name, body := range samples {
+		full := filepath.Join(dir, name)
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		files[name] = full
+	}
+	htmlPath := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(htmlPath, []byte("<!doctype html><h1>hi</h1>"), 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	files["index.html"] = htmlPath
+
+	srv := webui.NewServer(&fakeBackend{files: files}, webui.NewBroker())
+	h := srv.Handler()
+
+	for name, wantBody := range samples {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/file?path="+url.QueryEscape(name), nil)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: expected 200, got %d (%s)", name, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+			t.Fatalf("%s: expected Content-Type text/plain; charset=utf-8, got %q", name, ct)
+		}
+		if rec.Body.String() != wantBody {
+			t.Fatalf("%s: body mismatch: got %q, want %q", name, rec.Body.String(), wantBody)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=index.html", nil)
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("index.html: expected 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("index.html: expected text/html Content-Type, got %q", ct)
 	}
 }

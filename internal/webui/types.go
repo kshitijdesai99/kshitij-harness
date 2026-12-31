@@ -25,6 +25,7 @@ type TimelineItem struct {
 	Input        json.RawMessage `json:"input,omitempty"`
 	Output       string          `json:"output,omitempty"`
 	IsError      bool            `json:"is_error,omitempty"`
+	DurationMs   int64           `json:"duration_ms,omitempty"`
 	AgentName    string          `json:"agent_name,omitempty"`
 	TaskID       string          `json:"task_id,omitempty"`
 	Task         string          `json:"task,omitempty"`

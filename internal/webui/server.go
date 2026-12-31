@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -518,6 +519,42 @@ func (s *Server) handleWorkerDetail(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var inlineTextExtensions = map[string]struct{}{
+	".go":        {},
+	".mod":       {},
+	".sum":       {},
+	".ts":        {},
+	".tsx":       {},
+	".js":        {},
+	".jsx":       {},
+	".mjs":       {},
+	".cjs":       {},
+	".json":      {},
+	".md":        {},
+	".txt":       {},
+	".py":        {},
+	".sh":        {},
+	".yaml":      {},
+	".yml":       {},
+	".toml":      {},
+	".css":       {},
+	".sql":       {},
+	".xml":       {},
+	".csv":       {},
+	".log":       {},
+	".env":       {},
+	".gitignore": {},
+}
+
+func isInlineTextFile(filePath string) bool {
+	base := strings.ToLower(filepath.Base(filePath))
+	if base == "makefile" || base == "dockerfile" {
+		return true
+	}
+	_, ok := inlineTextExtensions[strings.ToLower(filepath.Ext(base))]
+	return ok
+}
+
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
@@ -534,6 +571,9 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	if isInlineTextFile(resolved) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
 	http.ServeFile(w, r, resolved)
 }
 
