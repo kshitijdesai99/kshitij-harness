@@ -21,18 +21,23 @@ type spawnAttemptKey struct{}
 type spawnAttempt struct{ attempted, created bool }
 type browserApproverKey struct{}
 
-func withBrowserApprover(ctx context.Context, approver tools.Approver) context.Context {
-	if approver == nil {
+type browserApproval struct {
+	approver tools.Approver
+	policy   *tools.ApprovalPolicy
+}
+
+func withBrowserApprover(ctx context.Context, approver tools.Approver, policy *tools.ApprovalPolicy) context.Context {
+	if approver == nil && policy == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, browserApproverKey{}, approver)
+	return context.WithValue(ctx, browserApproverKey{}, browserApproval{approver: approver, policy: policy})
 }
 
 func approveBrowserOrigins(ctx context.Context, h *delegation.Handoff) error {
 	if h == nil || h.Workflow != delegation.WorkflowBrowser {
 		return nil
 	}
-	approver, _ := ctx.Value(browserApproverKey{}).(tools.Approver)
+	approval, _ := ctx.Value(browserApproverKey{}).(browserApproval)
 	for _, raw := range h.AllowedOrigins {
 		origin, err := browser.NormalizeOrigin(raw)
 		if err != nil {
@@ -41,10 +46,13 @@ func approveBrowserOrigins(ctx context.Context, h *delegation.Handoff) error {
 		if browser.IsLoopbackOrigin(origin) {
 			continue
 		}
-		if approver == nil {
+		if approval.policy != nil && approval.policy.Auto() {
+			continue
+		}
+		if approval.approver == nil {
 			return fmt.Errorf("browser access requires user approval for %s", origin)
 		}
-		ok, err := approver.Approve(ctx, "browser access: "+origin, false)
+		ok, err := approval.approver.Approve(ctx, "browser access: "+origin, false)
 		if err != nil {
 			return fmt.Errorf("browser access approval failed for %s: %w", origin, err)
 		}

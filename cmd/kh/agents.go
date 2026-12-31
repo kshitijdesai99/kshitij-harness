@@ -66,7 +66,7 @@ func delegateTool(cfg config.Config, action func(string), policy *tools.Approval
 				*field = value
 			}
 		}
-		out, err := agentOperation(withBrowserApprover(ctx, approver), args, active)
+		out, err := agentOperation(withBrowserApprover(ctx, approver, policy), args, active)
 		if err != nil {
 			return "", err
 		}
@@ -148,7 +148,7 @@ func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPol
 				*field = value
 			}
 		}
-		out, err := agentOperation(withBrowserApprover(ctx, approver), args, active)
+		out, err := agentOperation(withBrowserApprover(ctx, approver, policy), args, active)
 		if err == nil && request.Action == "set_role" {
 			// Native tool reminder only: preserve the CLI's JSON snapshot contract.
 			switch ecosystem.Role(request.Role) {
