@@ -87,6 +87,7 @@ type ConnectionResult struct {
 	ToolNames []string
 	Resources bool
 	Prompts   bool
+	Error     string
 }
 
 // Options configures optional startup observation and HTTP authorization.
@@ -180,6 +181,9 @@ func ConnectWithOptions(ctx context.Context, servers map[string]Server, options 
 					outcome.capabilities = capabilities
 					outcome.discovered = discovered
 				}
+			}
+			if err != nil {
+				outcome.report.Error = err.Error()
 			}
 			outcome.tr = tr
 			outcome.err = err

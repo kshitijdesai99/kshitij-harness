@@ -121,6 +121,23 @@ func (l *Learner) FinishedAt(msg, recentContext string, steps []Step, reply stri
 	l.enqueue(l.summarize)
 }
 
+// Stats reports a read-only snapshot of the background learner job queue.
+type Stats struct {
+	QueueDepth int `json:"queue_depth"`
+	QueueCap   int `json:"queue_cap"`
+}
+
+// Stats returns the current background job queue depth and capacity.
+func (l *Learner) Stats() Stats {
+	if l == nil {
+		return Stats{}
+	}
+	return Stats{
+		QueueDepth: len(l.jobs),
+		QueueCap:   cap(l.jobs),
+	}
+}
+
 // Notices returns what was saved since the last call.
 func (l *Learner) Notices() []string {
 	l.mu.Lock()

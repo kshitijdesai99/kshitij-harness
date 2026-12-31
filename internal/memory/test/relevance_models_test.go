@@ -41,7 +41,7 @@ func TestRerankerCanJudgeCandidatesBelowStandaloneCosineFloor(t *testing.T) {
 		for i, n := range notes {
 			scores[i] = .0001
 			if n.ID == policy.ID {
-				scores[i] = .021125
+				scores[i] = .50
 			}
 		}
 		return scores, nil
@@ -78,7 +78,7 @@ func TestLocalModelMemoryRelevance(t *testing.T) {
 		n = add(t, s, n)
 		keys[n.ID] = n.Key
 	}
-	e, err := memory.NewOllamaEmbedder("http://127.0.0.1:11434/api/embed", "qwen3-embedding:0.6b")
+	e, err := memory.NewRevisionedHTTPEmbedder(hybrid.EmbeddingEndpoint, hybrid.EmbeddingModel, hybrid.HelperRevision)
 	if err != nil {
 		t.Fatal(err)
 	}

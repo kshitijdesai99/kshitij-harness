@@ -18,6 +18,13 @@ type TaskTimings struct {
 	ExecutionMS int64 `json:"execution_ms"`
 	ReportMS    int64 `json:"report_ms"`
 }
+type TaskTimingSummary struct {
+	StartupMS      int64 `json:"startup_ms"`
+	ContextMS      int64 `json:"context_ms"`
+	ExecutionMS    int64 `json:"execution_ms"`
+	ReportMS       int64 `json:"report_ms"`
+	CompletedTasks int   `json:"completed_tasks"`
+}
 type TaskStatus struct {
 	Lease    TaskLease   `json:"lease"`
 	Status   string      `json:"status"`
@@ -277,4 +284,24 @@ func (s *Store) ExpireIdle(ctx context.Context, id string, p ProcessIdentity) er
 		}
 		return changed(c.ExecContext(ctx, `UPDATE agents SET state='stopping' WHERE id=? AND state='idle'`, id))
 	})
+}
+
+// AverageTaskTimings computes mean phase durations across completed worker tasks in ecoID.
+func (s *Store) AverageTaskTimings(ctx context.Context, ecoID string) (TaskTimingSummary, error) {
+	var out TaskTimingSummary
+	var startup, contextMs, execution, report sql.NullFloat64
+	err := s.db.QueryRowContext(ctx, `SELECT count(*), avg(t.startup_ms), avg(t.context_ms), avg(t.execution_ms), avg(t.report_ms)
+		FROM agent_tasks t JOIN agents a ON a.id = t.agent_id
+		WHERE a.ecosystem_id = ? AND t.status = 'completed'`, ecoID).
+		Scan(&out.CompletedTasks, &startup, &contextMs, &execution, &report)
+	if err != nil {
+		return out, err
+	}
+	if out.CompletedTasks > 0 {
+		out.StartupMS = int64(startup.Float64)
+		out.ContextMS = int64(contextMs.Float64)
+		out.ExecutionMS = int64(execution.Float64)
+		out.ReportMS = int64(report.Float64)
+	}
+	return out, nil
 }

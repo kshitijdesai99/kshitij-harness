@@ -21,6 +21,12 @@ type Embedder interface {
 	Embed(context.Context, []string) ([][]float32, error)
 }
 
+// QueryEmbedder is an optional interface for asymmetric embedding models that
+// encode search queries differently from stored documents.
+type QueryEmbedder interface {
+	EmbedQuery(ctx context.Context, query string) ([]float32, error)
+}
+
 type semanticState struct {
 	embedder Embedder
 	model    string
@@ -132,14 +138,25 @@ func (s *Store) semanticSearchBetween(ctx context.Context, repo, kind, query str
 	if err != nil {
 		return nil, err
 	}
-	queryVectors, err := state.embedder.Embed(ctx, []string{query})
-	if err != nil {
-		return nil, fmt.Errorf("memory: embed query: %w", err)
+	var queryVector []float32
+	if qe, ok := state.embedder.(QueryEmbedder); ok {
+		queryVector, err = qe.EmbedQuery(ctx, query)
+		if err != nil {
+			return nil, fmt.Errorf("memory: embed query: %w", err)
+		}
+		if !validVector(queryVector, 0) {
+			return nil, fmt.Errorf("memory: invalid query embedding")
+		}
+	} else {
+		queryVectors, err := state.embedder.Embed(ctx, []string{query})
+		if err != nil {
+			return nil, fmt.Errorf("memory: embed query: %w", err)
+		}
+		if len(queryVectors) != 1 || !validVector(queryVectors[0], 0) {
+			return nil, fmt.Errorf("memory: invalid query embedding")
+		}
+		queryVector = queryVectors[0]
 	}
-	if len(queryVectors) != 1 || !validVector(queryVectors[0], 0) {
-		return nil, fmt.Errorf("memory: invalid query embedding")
-	}
-	queryVector := queryVectors[0]
 	dim := len(queryVector)
 	var missing []Note
 	for _, n := range eligible {

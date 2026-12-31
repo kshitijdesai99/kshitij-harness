@@ -57,6 +57,7 @@ type Note struct {
 
 type Store struct {
 	db         *sql.DB
+	path       string
 	semantic   *semanticState
 	semanticMu sync.Mutex
 	rerankMu   sync.Mutex
@@ -121,7 +122,7 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("memory: startup %q: %w", stmt, err)
 		}
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, path: path}
 	if err = s.migrateProvenance(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("memory: migrate provenance: %w", err)

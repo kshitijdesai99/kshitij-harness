@@ -167,6 +167,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth >= 900)
   const [connected, setConnected] = useState(false)
+  const [statsLiveVersion, setStatsLiveVersion] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
   const [workersOpen, setWorkersOpen] = useState(false)
   const [catalogs, setCatalogs] = useState<ProviderCatalog[]>([])
@@ -180,6 +181,7 @@ export function App() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const pinnedToBottomRef = useRef(true)
+  const buildIdRef = useRef<string | null>(null)
 
   const showError = useCallback((msg: string) => {
     setToast(msg)
@@ -234,7 +236,12 @@ export function App() {
 
   useEffect(() => {
     fetchState()
-      .then((snap) => setState(snap))
+      .then((snap) => {
+        if (snap.build_id && !buildIdRef.current) {
+          buildIdRef.current = snap.build_id
+        }
+        setState(snap)
+      })
       .catch((err) => showError(err instanceof Error ? err.message : String(err)))
     void loadModels(false)
     void loadSessions()
@@ -243,6 +250,26 @@ export function App() {
         if (ev.type === 'sessions') {
           setSessions(ev.data ?? [])
           return
+        }
+        if (ev.type === 'state') {
+          const nextBuildId = (ev.data as StateSnapshot | undefined)?.build_id
+          if (nextBuildId) {
+            if (buildIdRef.current && buildIdRef.current !== nextBuildId) {
+              window.location.reload()
+              return
+            }
+            if (!buildIdRef.current) {
+              buildIdRef.current = nextBuildId
+            }
+          }
+        }
+        if (
+          ev.type === 'stats' ||
+          ev.type === 'workers' ||
+          ev.type === 'memory_recall' ||
+          ev.type === 'state'
+        ) {
+          setStatsLiveVersion((v) => v + 1)
         }
         setState((prev) => applySSEEvent(prev, ev))
       },
@@ -534,7 +561,11 @@ export function App() {
             onError={showError}
           />
         ) : page === 'stats' ? (
-          <StatsPage onError={showError} />
+          <StatsPage
+            onError={showError}
+            liveVersion={statsLiveVersion}
+            connected={connected}
+          />
         ) : (
           <>
             <SessionsSidebar

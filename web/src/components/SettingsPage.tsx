@@ -589,14 +589,19 @@ export function SettingsPage({
                 </div>
 
                 <div className="form-divider" />
-                <h3>Hybrid Endpoints (leave empty for managed local services)</h3>
+                <h3>Hybrid Endpoints (leave empty for managed local ONNX helper)</h3>
+                <p className="card-desc">
+                  By default, hybrid retrieval runs a unified local ONNX helper (Harrier
+                  embeddings and GTE reranker). Set custom endpoints below only to override
+                  the managed defaults.
+                </p>
 
                 <label className="form-field">
-                  <span>Embedding Endpoint URL</span>
+                  <span>Custom Embedding Endpoint URL</span>
                   <input
                     type="text"
                     className="mono-input"
-                    placeholder="Empty = managed local Ollama embedding endpoint"
+                    placeholder="Empty = managed local ONNX helper (Harrier)"
                     value={draft.memory_embedding_url}
                     onChange={(e) => update('memory_embedding_url', e.target.value)}
                   />
@@ -604,21 +609,21 @@ export function SettingsPage({
 
                 <div className="form-grid-2">
                   <label className="form-field">
-                    <span>Embedding Model</span>
+                    <span>Custom Embedding Model</span>
                     <input
                       type="text"
                       className="mono-input"
-                      placeholder="Empty = managed default model"
+                      placeholder="Empty = managed Harrier ONNX default"
                       value={draft.memory_embedding_model}
                       onChange={(e) => update('memory_embedding_model', e.target.value)}
                     />
                   </label>
                   <label className="form-field">
-                    <span>Reranker Endpoint URL</span>
+                    <span>Custom Reranker Endpoint URL</span>
                     <input
                       type="text"
                       className="mono-input"
-                      placeholder="Empty = managed local reranker"
+                      placeholder="Empty = managed local ONNX helper (GTE)"
                       value={draft.memory_reranker_url}
                       onChange={(e) => update('memory_reranker_url', e.target.value)}
                     />

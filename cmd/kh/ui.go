@@ -25,6 +25,7 @@ import (
 
 	"kh/internal/backend"
 	"kh/internal/config"
+	"kh/internal/hybrid"
 	"kh/internal/image"
 	"kh/internal/learn"
 	"kh/internal/memory"
@@ -73,10 +74,14 @@ func runUICommand(ctx context.Context, cfg, fromFile config.Config, resumeLatest
 	if err != nil {
 		return err
 	}
+	serverCtx, cancelServer := context.WithCancel(context.Background())
+	defer cancelServer()
+
 	srv := webui.NewServer(app, app.broker)
 	httpServer := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return serverCtx },
 	}
 
 	url := "http://" + actualAddr
@@ -93,14 +98,47 @@ func runUICommand(ctx context.Context, cfg, fromFile config.Config, resumeLatest
 		close(errCh)
 	}()
 
-	select {
-	case <-ctx.Done():
+	var binaryChanged <-chan struct{}
+	if os.Getenv("KH_UI_AUTO_RELOAD") != "0" && app.exePath != "" && app.startupFP != "" {
+		binaryChanged = watchBinary(ctx, app.exePath, app.startupFP)
+	}
+
+	shutdownHTTP := func() {
+		cancelServer()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
-		return nil
-	case err := <-errCh:
-		return err
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			shutdownHTTP()
+			return nil
+		case err := <-errCh:
+			return err
+		case _, ok := <-binaryChanged:
+			if !ok {
+				binaryChanged = nil
+				continue
+			}
+			if err := app.WaitIdle(ctx); err != nil {
+				shutdownHTTP()
+				return nil
+			}
+			sessionID := app.ActiveSessionID()
+			shutdownHTTP()
+			app.Close()
+
+			argv0 := "kh"
+			if len(os.Args) > 0 && os.Args[0] != "" {
+				argv0 = os.Args[0]
+			}
+			nextArgs := uiRestartArgs(argv0, actualAddr, sessionID)
+			env := withEnv(os.Environ(), "KH_AUTO_REBUILD", "0")
+			fmt.Fprintf(os.Stderr, "kh UI detected new build; restarting on %s\n", actualAddr)
+			return syscall.Exec(app.exePath, nextArgs, env)
+		}
 	}
 }
 
@@ -137,9 +175,13 @@ func openBrowser(url string) {
 
 type webApp struct {
 	mu            sync.Mutex
+	closeOnce     sync.Once
 	broker        *webui.Broker
 	baseCfg       config.Config
 	fromFile      config.Config
+	exePath       string
+	startupFP     string
+	buildID       string
 	cwd           string
 	repoScope     string
 	owner         string
@@ -206,10 +248,20 @@ func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionI
 		return nil, err
 	}
 
+	exePath := resolvedExecutable()
+	startupFP, fpErr := binaryFingerprint(exePath)
+	buildID := startupFP
+	if fpErr != nil || buildID == "" {
+		buildID = fmt.Sprintf("startup-%d", time.Now().UnixNano())
+	}
+
 	app := &webApp{
 		broker:        webui.NewBroker(),
 		baseCfg:       cfg,
 		fromFile:      fromFile,
+		exePath:       exePath,
+		startupFP:     startupFP,
+		buildID:       buildID,
 		cwd:           cwd,
 		repoScope:     memory.RepoScope(cwd),
 		owner:         memory.Owner(cwd),
@@ -244,34 +296,68 @@ func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionI
 }
 
 func (a *webApp) Close() {
-	a.mu.Lock()
-	stopWorkers := a.stopWorkers
-	sess := a.session
-	a.session = nil
-	a.mu.Unlock()
+	a.closeOnce.Do(func() {
+		a.mu.Lock()
+		stopWorkers := a.stopWorkers
+		a.stopWorkers = nil
+		sess := a.session
+		a.session = nil
+		a.mu.Unlock()
 
-	if stopWorkers != nil {
-		stopWorkers()
+		if stopWorkers != nil {
+			stopWorkers()
+		}
+		if a.eco != nil && a.eco.headlessInput != nil {
+			a.eco.headlessInput.Close()
+			a.eco.headlessInput = nil
+		}
+		if a.eco != nil && a.eco.stopResults != nil {
+			a.eco.stopResults()
+		}
+		if sess != nil {
+			sess.Close()
+		}
+		if a.visualManager != nil {
+			_ = a.visualManager.Close()
+		}
+		if a.eco != nil && a.eco.store != nil {
+			_ = a.eco.store.Close()
+		}
+		if a.db != nil {
+			_ = a.db.Close()
+		}
+	})
+}
+
+func (a *webApp) IsBusy() bool {
+	sess := a.currentSession()
+	return sess != nil && sess.IsRunning()
+}
+
+func (a *webApp) WaitIdle(ctx context.Context) error {
+	for {
+		sess := a.currentSession()
+		if sess == nil {
+			return nil
+		}
+		done := sess.activeTurnDone()
+		if done == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
 	}
-	if a.eco != nil && a.eco.headlessInput != nil {
-		a.eco.headlessInput.Close()
-		a.eco.headlessInput = nil
+}
+
+func (a *webApp) ActiveSessionID() string {
+	sess := a.currentSession()
+	if sess == nil || sess.chat == nil {
+		return ""
 	}
-	if a.eco != nil && a.eco.stopResults != nil {
-		a.eco.stopResults()
-	}
-	if sess != nil {
-		sess.Close()
-	}
-	if a.visualManager != nil {
-		_ = a.visualManager.Close()
-	}
-	if a.eco != nil && a.eco.store != nil {
-		_ = a.eco.store.Close()
-	}
-	if a.db != nil {
-		_ = a.db.Close()
-	}
+	return sess.chat.id
 }
 
 // AgentTaskResult forwards asynchronous worker conclusions to the active manager
@@ -622,6 +708,7 @@ func (a *webApp) Snapshot(ctx context.Context) webui.StateSnapshot {
 	a.mu.Unlock()
 	if sess == nil {
 		return webui.StateSnapshot{
+			BuildID:          a.buildID,
 			Cwd:              a.cwd,
 			Repo:             a.repoScope,
 			GitBranch:        a.gitBranch,
@@ -631,6 +718,7 @@ func (a *webApp) Snapshot(ctx context.Context) webui.StateSnapshot {
 		}
 	}
 	snap := sess.Snapshot()
+	snap.BuildID = a.buildID
 	snap.Workers = workers
 	return snap
 }
@@ -786,6 +874,7 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 func (a *webApp) GetDiagnostics(ctx context.Context) webui.DiagnosticsPayload {
 	a.mu.Lock()
 	sess := a.session
+	baseCfg := a.baseCfg
 	workers := append([]webui.WorkerInfo(nil), a.workers...)
 	a.mu.Unlock()
 
@@ -801,34 +890,236 @@ func (a *webApp) GetDiagnostics(ctx context.Context) webui.DiagnosticsPayload {
 		WorkersTotal: len(workers),
 		Connectors:   []webui.ConnectorView{},
 	}
-	if sess == nil || sess.chat == nil {
-		return out
+
+	// Providers from cached catalogs (non-blocking).
+	a.catalogMu.Lock()
+	cats := append([]provider.ProviderCatalog(nil), a.catalogs...)
+	a.catalogMu.Unlock()
+	if len(cats) > 0 {
+		providers := make([]webui.ProviderStatusView, 0, len(cats))
+		for _, cat := range cats {
+			providers = append(providers, webui.ProviderStatusView{
+				ID:          cat.ID,
+				DisplayName: cat.DisplayName,
+				Available:   cat.Available,
+				ModelCount:  len(cat.Models),
+				Error:       cat.Error,
+			})
+		}
+		out.Providers = providers
 	}
-	c := sess.chat
-	out.SessionID = c.id
-	out.Provider = c.backend
-	out.Model, out.Effort = c.model.Use("", "")
-	out.BootstrapAwareness = c.bootstrap.awareness()
-	out.BootstrapSummary = c.bootstrap.summary()
-	out.BootstrapWarning = c.bootstrap.warning()
-	if c.project != nil {
-		out.ProjectSummary = c.project.Summary()
-		out.ProjectWarnings = append([]string(nil), c.project.Warnings...)
-		out.ProjectCommands = c.project.CommandNames()
+
+	// Non-mutating hybrid ONNX helper health check.
+	hs := hybrid.Status(ctx)
+	out.HybridStatus = &webui.HybridStatusView{
+		Ready:          hs.Ready,
+		RevisionMatch:  hs.RevisionMatch,
+		VenvExists:     hs.VenvExists,
+		CacheReady:     hs.CacheReady,
+		EmbeddingModel: hs.EmbeddingModel,
+		RerankerModel:  hs.RerankerModel,
+		Endpoint:       hs.Endpoint,
+		Error:          hs.Error,
 	}
-	for _, conn := range c.connectors {
-		out.Connectors = append(out.Connectors, webui.ConnectorView{
-			Name:   conn.Name,
-			Status: conn.Status,
-			Tools:  append([]string(nil), conn.ToolNames...),
+
+	// Durable memory store & vector cache stats.
+	if a.db != nil {
+		if ms, err := a.db.Stats(ctx, a.repoScope); err == nil {
+			out.MemoryStats = &webui.MemoryStatsView{
+				DBBytes:              ms.DBBytes,
+				TotalNotes:           ms.TotalNotes,
+				ActiveNotes:          ms.ActiveNotes,
+				SupersededNotes:      ms.SupersededNotes,
+				ForgottenNotes:       ms.ForgottenNotes,
+				ExpiredNotes:         ms.ExpiredNotes,
+				RepoActiveNotes:      ms.RepoActiveNotes,
+				GlobalActiveNotes:    ms.GlobalActiveNotes,
+				OtherRepoActiveNotes: ms.OtherRepoActiveNotes,
+				CriticalNotes:        ms.CriticalNotes,
+				ByKind:               ms.ByKind,
+				BySource:             ms.BySource,
+				ProceduresCount:      ms.ProceduresCount,
+				ProcedureBytes:       ms.ProcedureBytes,
+				VectorModel:          ms.VectorModel,
+				VectorsCurrentModel:  ms.VectorsCurrentModel,
+				VectorsStaleRows:     ms.VectorsStaleRows,
+				VectorEligibleNotes:  ms.VectorEligibleNotes,
+			}
+		}
+	}
+
+	// Ecosystem capacity & average worker task timings.
+	if a.eco != nil && a.eco.store != nil {
+		if es, err := a.eco.store.Stats(ctx, a.eco.self.EcosystemID); err == nil {
+			states := make(map[string]int, len(es.States))
+			for k, v := range es.States {
+				states[string(k)] = v
+			}
+			ecoView := &webui.EcosystemStatsView{
+				MaxAgents: es.MaxAgents,
+				Live:      es.Live,
+				Available: es.Available,
+				Managers:  es.Managers,
+				Workers:   es.Workers,
+				States:    states,
+			}
+			if timings, err := a.eco.store.AverageTaskTimings(ctx, a.eco.self.EcosystemID); err == nil {
+				ecoView.TaskTimings = &webui.TaskTimingsView{
+					StartupMs:      timings.StartupMS,
+					ContextMs:      timings.ContextMS,
+					ExecutionMs:    timings.ExecutionMS,
+					ReportMs:       timings.ReportMS,
+					CompletedTasks: timings.CompletedTasks,
+				}
+			}
+			out.EcosystemStats = ecoView
+		}
+	}
+
+	var activeSessionID string
+	if sess != nil && sess.chat != nil {
+		c := sess.chat
+		activeSessionID = c.id
+		out.SessionID = c.id
+		out.Provider = c.backend
+		out.Model, out.Effort = c.model.Use("", "")
+		out.BootstrapAwareness = c.bootstrap.awareness()
+		out.BootstrapSummary = c.bootstrap.summary()
+		out.BootstrapWarning = c.bootstrap.warning()
+		bd := c.bootstrap.breakdown()
+		out.BootstrapStats = &bd
+		if c.project != nil {
+			out.ProjectSummary = c.project.Summary()
+			out.ProjectWarnings = append([]string(nil), c.project.Warnings...)
+			out.ProjectCommands = c.project.CommandNames()
+		}
+		for _, conn := range c.connectors {
+			out.Connectors = append(out.Connectors, webui.ConnectorView{
+				Name:      conn.Name,
+				Status:    conn.Status,
+				Tools:     append([]string(nil), conn.ToolNames...),
+				Resources: conn.Resources,
+				Prompts:   conn.Prompts,
+				Services:  connectorServices(conn.ToolNames),
+				Error:     conn.Error,
+			})
+		}
+		out.MemoryBudgetBytes = c.budget.TotalChars
+		out.LastMemoryBytes = c.lastMemoryBytes
+		out.LastMemoryTrace = c.lastMemoryDiagnostic
+
+		learnerModel := c.seen.MemoryModel
+		if learnerModel == "" {
+			learnerModel = baseCfg.MemoryModel
+		}
+		lStats := c.learn.Stats()
+		out.LearnerStats = &webui.LearnerStatusView{
+			Enabled:    c.learn != nil,
+			Model:      learnerModel,
+			QueueDepth: lStats.QueueDepth,
+			QueueCap:   lStats.QueueCap,
+		}
+
+		sess.mu.Lock()
+		out.LastStats = sess.lastStats
+		recallTrace := sess.lastRecallTrace
+		recallElapsedMs := sess.lastRecallElapsedMs
+		sess.mu.Unlock()
+		if recallTrace != nil {
+			s := recallTrace.Search
+			out.RecallStats = &webui.RecallStatsView{
+				ElapsedMs:          recallElapsedMs,
+				LoadedCount:        len(recallTrace.LoadedIDs),
+				SkipReason:         s.SkipReason,
+				CriticalConsidered: len(recallTrace.CriticalConsideredIDs),
+				CriticalSelected:   len(recallTrace.CriticalSelectedIDs),
+				CriticalPresent:    len(recallTrace.CriticalPresentIDs),
+				CriticalOverflow:   len(recallTrace.CriticalOverflowIDs),
+				LexicalAttempted:   s.LexicalAttempted,
+				LexicalComplete:    s.LexicalComplete,
+				LexicalTerms:       s.LexicalTerms,
+				LexicalHits:        len(s.LexicalIDs),
+				SemanticEnabled:    s.SemanticEnabled,
+				SemanticAttempted:  s.SemanticAttempted,
+				SemanticComplete:   s.SemanticComplete,
+				SemanticFallback:   s.SemanticFallback,
+				SemanticHits:       len(s.SemanticIDs),
+				RerankEnabled:      s.RerankEnabled,
+				RerankAttempted:    s.RerankAttempted,
+				RerankComplete:     s.RerankComplete,
+				RerankFallback:     s.RerankFallback,
+				RerankCandidates:   s.RerankCandidates,
+				RerankScored:       len(s.RerankScores),
+				RerankRejected:     len(s.RejectedIDs),
+				ProceduresSelected: len(recallTrace.ProcedureSelectedIDs),
+				ProceduresLoaded:   len(recallTrace.ProcedureLoadedIDs),
+				ProceduresOverflow: len(recallTrace.ProcedureOverflowIDs),
+			}
+		}
+	}
+
+	// Workspace and per-session archive analytics (read-only).
+	wa := session.WorkspaceAnalytics(session.Folder(), activeSessionID)
+	leaderboard := make([]webui.ToolMetricView, 0, len(wa.ToolLeaderboard))
+	for _, tm := range wa.ToolLeaderboard {
+		leaderboard = append(leaderboard, webui.ToolMetricView{
+			Name:         tm.Name,
+			Calls:        tm.Calls,
+			Errors:       tm.Errors,
+			AvgLatencyMs: tm.AvgLatencyMs,
 		})
 	}
-	out.MemoryBudgetBytes = c.budget.TotalChars
-	out.LastMemoryBytes = c.lastMemoryBytes
-	out.LastMemoryTrace = c.lastMemoryDiagnostic
-	sess.mu.Lock()
-	out.LastStats = sess.lastStats
-	sess.mu.Unlock()
+	out.WorkspaceStats = &webui.WorkspaceStatsView{
+		SessionsTotal:       wa.SessionsTotal,
+		MainSessions:        wa.MainSessions,
+		SubagentSessions:    wa.SubagentSessions,
+		UserTurns:           wa.UserTurns,
+		AttemptsTotal:       wa.AttemptsTotal,
+		AttemptsCompleted:   wa.AttemptsCompleted,
+		AttemptsFailed:      wa.AttemptsFailed,
+		AttemptsInterrupted: wa.AttemptsInterrupted,
+		RecordedTurns:       wa.RecordedTurns,
+		TotalInTokens:       wa.TotalInTokens,
+		TotalCachedTokens:   wa.TotalCachedTokens,
+		TotalOutTokens:      wa.TotalOutTokens,
+		TotalThinkTokens:    wa.TotalThinkTokens,
+		AvgTTFTMs:           wa.AvgTTFTMs,
+		AvgElapsedMs:        wa.AvgElapsedMs,
+		HostedActions:       wa.HostedActions,
+		ToolLeaderboard:     leaderboard,
+	}
+	if activeSessionID != "" {
+		recent := make([]webui.TurnStatSummary, 0, len(wa.CurrentRecentTurns))
+		for _, r := range wa.CurrentRecentTurns {
+			recent = append(recent, webui.TurnStatSummary{
+				Timestamp:     r.Timestamp,
+				Provider:      r.Provider,
+				Model:         r.Model,
+				Effort:        r.Effort,
+				InTokens:      r.InTokens,
+				CachedTokens:  r.CachedTokens,
+				OutTokens:     r.OutTokens,
+				ThinkTokens:   r.ThinkTokens,
+				ContextTokens: r.ContextTokens,
+				WindowTokens:  r.WindowTokens,
+				TTFTMs:        r.TTFTMs,
+				ElapsedMs:     r.ElapsedMs,
+				Attempts:      r.Attempts,
+				Completed:     r.Completed,
+			})
+		}
+		out.SessionStats = &webui.SessionStatsView{
+			Turns:        wa.CurrentSessionTurns,
+			InTokens:     wa.CurrentInTokens,
+			CachedTokens: wa.CurrentCachedTokens,
+			OutTokens:    wa.CurrentOutTokens,
+			ThinkTokens:  wa.CurrentThinkTokens,
+			AvgTTFTMs:    wa.CurrentAvgTTFTMs,
+			AvgElapsedMs: wa.CurrentAvgElapsedMs,
+			RecentTurns:  recent,
+		}
+	}
+
 	return out
 }
 
@@ -1632,6 +1923,8 @@ type webChatSession struct {
 	lastMemoryUsed      bool
 	lastMemoryBytes     int
 	lastMemorySummary   string
+	lastRecallTrace     *memory.RecallTrace
+	lastRecallElapsedMs int64
 	turnCancel          context.CancelFunc
 	turnDone            chan struct{}
 	timeline            []webui.TimelineItem
@@ -1706,6 +1999,15 @@ func (s *webChatSession) IsRunning() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
+}
+
+func (s *webChatSession) activeTurnDone() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.running {
+		return nil
+	}
+	return s.turnDone
 }
 
 func (s *webChatSession) Snapshot() webui.StateSnapshot {
@@ -2506,12 +2808,15 @@ func (s *webChatSession) handleProviderEvent(ev provider.Event) {
 	}
 }
 
-func (s *webChatSession) handleMemoryRecall(bytes int, summary, _ string) {
+func (s *webChatSession) handleMemoryRecall(bytes int, summary, _ string, trace memory.RecallTrace, elapsed time.Duration) {
 	used := bytes > 0
+	traceCopy := trace
 	s.mu.Lock()
 	s.lastMemoryUsed = used
 	s.lastMemoryBytes = bytes
 	s.lastMemorySummary = summary
+	s.lastRecallTrace = &traceCopy
+	s.lastRecallElapsedMs = elapsed.Milliseconds()
 	s.mu.Unlock()
 	s.broker.Publish(webui.Event{
 		Type: "memory_recall",
@@ -2541,6 +2846,27 @@ func (s *webChatSession) handleTurnStats(stats provider.Stats, elapsed time.Dura
 	s.mu.Lock()
 	s.lastStats = ts
 	s.mu.Unlock()
+	if s.chat != nil && s.chat.archive != nil {
+		modelName, effort := "", ""
+		if s.chat.model != nil {
+			modelName, effort = s.chat.model.Use("", "")
+		}
+		_ = s.chat.archive.AppendTurnStats(session.TurnStatsRecord{
+			Provider:      s.chat.backend,
+			Model:         modelName,
+			Effort:        effort,
+			InTokens:      stats.In,
+			CachedTokens:  stats.Cached,
+			OutTokens:     stats.Out,
+			ThinkTokens:   stats.Think,
+			ContextTokens: stats.Context,
+			WindowTokens:  stats.Window,
+			TTFTMs:        stats.TTFT.Milliseconds(),
+			ElapsedMs:     elapsed.Milliseconds(),
+			Attempts:      stats.Attempts,
+			Completed:     stats.Completed,
+		})
+	}
 	s.broker.Publish(webui.Event{Type: "stats", Data: ts})
 }
 

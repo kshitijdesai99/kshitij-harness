@@ -1,19 +1,27 @@
-"""Private loopback Qwen reranker. Only --download may access the model hub.
+"""Private loopback ONNX INT8 hybrid helper (embedder + reranker).
 
-Scoring follows https://huggingface.co/Qwen/Qwen3-Reranker-0.6B:
-left-pad the instructional chat prompt, compare final-token yes/no logits.
+Only --download may access the model hub. During --serve, the HTTP parent
+delegates inference to at most one active --worker child process at a time
+under inference_lock so the OS reclaims 100% of the old model's RSS on role
+switches.
 """
 import hashlib
 import hmac
 import json
 import math
 import os
+import select
+import subprocess
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MODEL = "Qwen/Qwen3-Reranker-0.6B"
+EMBEDDING_MODEL = "onnx-community/harrier-oss-v1-0.6b-ONNX"
+MODEL = "onnx-community/gte-multilingual-reranker-base"
+QUERY_INSTRUCTION = (
+    "Instruct: Given a user request, retrieve relevant saved memories\nQuery: "
+)
 # Go supplies the digest of the exact embedded source, not a manually bumped tag.
 REVISION = os.environ.get("KH_RERANKER_REVISION", "unmanaged")
 SECRET = os.environ.pop("KH_RERANKER_SECRET", "")
@@ -23,6 +31,11 @@ MAX_BODY = 2 * 1024 * 1024
 # Keep the Go client's 25s deadline above the combined 24s service budget.
 LOCK_WAIT_SECONDS = 16
 INFERENCE_SECONDS = 8
+WORKER_START_SECONDS = 15
+WORKER_STOP_SECONDS = 2
+MAX_LENGTH = 8192
+EMBED_PAD_ID = 151643
+EMBED_PAD_TOKEN = "<|endoftext|>"
 
 
 def signature(message):
@@ -31,69 +44,311 @@ def signature(message):
 
 def download(cache):
     from huggingface_hub import snapshot_download
-    snapshot_download(MODEL, cache_dir=cache,
-                      allow_patterns=["*.json", "*.safetensors", "*.txt"])
+    snapshot_download(
+        EMBEDDING_MODEL,
+        cache_dir=cache,
+        allow_patterns=[
+            "onnx/model_quantized.onnx",
+            "onnx/model_quantized.onnx_data",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "config.json",
+        ],
+    )
+    snapshot_download(
+        MODEL,
+        cache_dir=cache,
+        allow_patterns=[
+            "onnx/model_int8.onnx",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            "config.json",
+        ],
+    )
 
 
-def load_scorer(cache):
-    import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-    tokenizer = AutoTokenizer.from_pretrained(
-        MODEL, cache_dir=cache, local_files_only=True, padding_side="left")
-    device = "cuda" if torch.cuda.is_available() else (
-        "mps" if torch.backends.mps.is_available() else "cpu")
-    model = AutoModelForCausalLM.from_pretrained(
-        MODEL, cache_dir=cache, local_files_only=True,
-        torch_dtype=torch.float32 if device == "cpu" else torch.float16
-    ).to(device).eval()
-    no, yes = [tokenizer.convert_tokens_to_ids(t) for t in ("no", "yes")]
-    prefix = tokenizer.encode(
-        '<|im_start|>system\nJudge whether the Document meets the requirements '
-        'based on the Query and the Instruct provided. Note that the answer '
-        'can only be "yes" or "no".<|im_end|>\n<|im_start|>user\n',
-        add_special_tokens=False)
-    suffix = tokenizer.encode(
-        '<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n',
-        add_special_tokens=False)
+def _sigmoid(logit):
+    if not math.isfinite(logit):
+        raise ValueError("non-finite model logit")
+    if logit >= 0:
+        value = 1.0 / (1.0 + math.exp(-logit))
+    else:
+        exp_x = math.exp(logit)
+        value = exp_x / (1.0 + exp_x)
+    if not math.isfinite(value):
+        raise ValueError("non-finite model score")
+    return value
 
-    @torch.inference_mode()
-    def score(query, documents):
-        results = []
-        deadline = time.monotonic() + INFERENCE_SECONDS
-        # Single-document batches bound memory even on CPU-only machines.
-        for index, doc in enumerate(documents):
-            if time.monotonic() > deadline:
-                raise TimeoutError("reranking request exceeded its time budget")
-            text = ("<Instruct>: Given a user request and a saved memory, determine "
-                    "whether this memory is needed to fulfill that specific request. "
-                    "Return yes for a directly matching topic or a saved instruction "
-                    "that governs the requested action, including constraints on where "
-                    "or how to perform it. Return no for unrelated instructions, "
-                    "incidental word overlap, greetings, acknowledgments, and questions "
-                    "outside the memory topic.\n<Query>: " + query + "\n<Document>: " + doc)
-            ids = tokenizer.encode(text, add_special_tokens=False,
-                                   truncation=True,
-                                   max_length=8192-len(prefix)-len(suffix))
-            inputs = tokenizer.pad({"input_ids": [prefix+ids+suffix]},
-                                   padding=True, return_tensors="pt").to(device)
-            # Compute only the final hidden position's vocabulary projection,
-            # avoiding an 8192 x vocabulary logits allocation.
-            hidden = model.model(**inputs, use_cache=False).last_hidden_state[:, -1, :]
-            logits = model.lm_head(hidden).float()[0, [no, yes]]
-            value = torch.softmax(logits, dim=-1)[1].item()
-            if not math.isfinite(value):
-                raise ValueError("non-finite model score")
-            results.append({"index": index, "relevance_score": value})
-        # An individual model call cannot be interrupted, so also reject a
-        # final document that finishes after the bounded inference budget.
+
+def _load_role(role, cache):
+    from huggingface_hub import snapshot_download
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+
+    if role == "embed":
+        model_dir = snapshot_download(
+            EMBEDDING_MODEL, cache_dir=cache, local_files_only=True
+        )
+        model_path = os.path.join(model_dir, "onnx", "model_quantized.onnx")
+        if not os.path.isfile(model_path):
+            raise FileNotFoundError(model_path)
+        tokenizer = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))
+        tokenizer.enable_truncation(max_length=MAX_LENGTH)
+        tokenizer.enable_padding(
+            direction="right",
+            pad_id=EMBED_PAD_ID,
+            pad_token=EMBED_PAD_TOKEN,
+        )
+    elif role == "rerank":
+        model_dir = snapshot_download(
+            MODEL, cache_dir=cache, local_files_only=True
+        )
+        model_path = os.path.join(model_dir, "onnx", "model_int8.onnx")
+        if not os.path.isfile(model_path):
+            raise FileNotFoundError(model_path)
+        tokenizer = Tokenizer.from_file(os.path.join(model_dir, "tokenizer.json"))
+        tokenizer.no_padding()
+        tokenizer.enable_truncation(max_length=MAX_LENGTH)
+    else:
+        raise ValueError("unknown worker role")
+
+    opts = ort.SessionOptions()
+    opts.enable_cpu_mem_arena = False
+    opts.enable_mem_pattern = False
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
+    session = ort.InferenceSession(
+        model_path, sess_options=opts, providers=["CPUExecutionProvider"]
+    )
+    return session, tokenizer
+
+
+def embed_texts(session, tokenizer, texts, kind="document"):
+    import numpy as np
+    deadline = time.monotonic() + INFERENCE_SECONDS
+    if kind == "query":
+        prepared = [QUERY_INSTRUCTION + t for t in texts]
+    else:
+        prepared = list(texts)
+    encodings = tokenizer.encode_batch(prepared)
+    input_ids = np.array([enc.ids for enc in encodings], dtype=np.int64)
+    attention_mask = np.array(
+        [enc.attention_mask for enc in encodings], dtype=np.int64
+    )
+    outputs = session.run(
+        ["sentence_embedding"],
+        {"input_ids": input_ids, "attention_mask": attention_mask},
+    )
+    if time.monotonic() > deadline:
+        raise TimeoutError("embedding request exceeded its time budget")
+    vecs = np.asarray(outputs[0], dtype=np.float32)
+    if vecs.ndim != 2 or vecs.shape[0] != len(texts) or vecs.shape[1] == 0:
+        raise ValueError("invalid embedding output shape")
+    if not np.all(np.isfinite(vecs)):
+        raise ValueError("non-finite embedding value")
+    return vecs.tolist()
+
+
+def score_documents(session, tokenizer, query, documents):
+    import numpy as np
+    results = []
+    deadline = time.monotonic() + INFERENCE_SECONDS
+    # Single-pair batches keep INT8 quantization deterministic and bound RAM.
+    for index, doc in enumerate(documents):
         if time.monotonic() > deadline:
             raise TimeoutError("reranking request exceeded its time budget")
-        return sorted(results, key=lambda r: r["relevance_score"], reverse=True)
-    return score
+        enc = tokenizer.encode(query, doc)
+        input_ids = np.array([enc.ids], dtype=np.int64)
+        attention_mask = np.array([enc.attention_mask], dtype=np.int64)
+        token_type_ids = np.zeros_like(input_ids, dtype=np.int64)
+        outputs = session.run(
+            None,
+            {
+                "input_ids": input_ids,
+                "attention_mask": attention_mask,
+                "token_type_ids": token_type_ids,
+            },
+        )
+        value = _sigmoid(float(outputs[0][0][0]))
+        results.append({"index": index, "relevance_score": value})
+    # An individual model call cannot be interrupted, so also reject a
+    # final document that finishes after the bounded inference budget.
+    if time.monotonic() > deadline:
+        raise TimeoutError("reranking request exceeded its time budget")
+    return sorted(results, key=lambda r: r["relevance_score"], reverse=True)
+
+
+def run_worker(role, cache, stdin=None, stdout=None):
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    session, tokenizer = _load_role(role, cache)
+    inp = sys.stdin if stdin is None else stdin
+    out = sys.stdout if stdout is None else stdout
+    out.write(json.dumps({"ready": True}) + "\n")
+    out.flush()
+    for raw in inp:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            op = req.get("op")
+            if role == "embed" and op == "embed":
+                embeddings = embed_texts(
+                    session, tokenizer, req["texts"], req.get("kind", "document")
+                )
+                resp = {"ok": True, "embeddings": embeddings}
+            elif role == "rerank" and op == "rerank":
+                results = score_documents(
+                    session, tokenizer, req["query"], req["documents"]
+                )
+                resp = {"ok": True, "results": results}
+            else:
+                resp = {"ok": False, "error": "invalid worker op"}
+        except Exception as exc:
+            resp = {"ok": False, "error": type(exc).__name__}
+        out.write(json.dumps(resp, allow_nan=False) + "\n")
+        out.flush()
+
+
+def _readline_timeout(stream, timeout):
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return stream.readline()
+    ready, _, _ = select.select([fd], [], [], timeout)
+    if not ready:
+        raise TimeoutError("worker response timed out")
+    return stream.readline()
+
+
+def _default_worker_argv(role, cache):
+    script = globals().get("__file__")
+    if script and os.path.isfile(script):
+        return [sys.executable, "-u", script, "--worker", role, cache]
+    orig = getattr(sys, "orig_argv", [])
+    if "-c" in orig:
+        idx = orig.index("-c")
+        if idx + 1 < len(orig):
+            return [sys.executable, "-u", "-c", orig[idx + 1], "--worker", role, cache]
+    raise RuntimeError("unable to locate helper entrypoint for worker subprocess")
+
+
+class ModelRuntime:
+    """Manages at most one active role worker subprocess so OS reclaims RSS."""
+
+    def __init__(self, cache, worker_argv=None):
+        self.cache = cache
+        self._worker_argv = worker_argv
+        self._active = None
+        self._proc = None
+
+    def close(self):
+        proc = self._proc
+        self._proc = None
+        self._active = None
+        if proc is None:
+            return
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=WORKER_STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.terminate()
+                proc.wait(timeout=WORKER_STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=WORKER_STOP_SECONDS)
+            except OSError:
+                pass
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+    def _spawn(self, role):
+        self.close()
+        argv = (
+            self._worker_argv(role, self.cache)
+            if self._worker_argv is not None
+            else _default_worker_argv(role, self.cache)
+        )
+        env = os.environ.copy()
+        env["HF_HUB_OFFLINE"] = "1"
+        env["TRANSFORMERS_OFFLINE"] = "1"
+        env.pop("KH_RERANKER_SECRET", None)
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+        self._proc = proc
+        self._active = role
+        try:
+            line = _readline_timeout(proc.stdout, WORKER_START_SECONDS)
+            if not line:
+                raise RuntimeError("worker exited before ready")
+            ready = json.loads(line)
+            if not isinstance(ready, dict) or ready.get("ready") is not True:
+                raise RuntimeError("worker did not report ready")
+        except Exception:
+            self.close()
+            raise
+        return proc
+
+    def _ensure_worker(self, role):
+        if (
+            self._active == role
+            and self._proc is not None
+            and self._proc.poll() is None
+        ):
+            return self._proc
+        return self._spawn(role)
+
+    def _request(self, role, payload):
+        proc = self._ensure_worker(role)
+        try:
+            proc.stdin.write(json.dumps(payload, allow_nan=False) + "\n")
+            proc.stdin.flush()
+            line = _readline_timeout(proc.stdout, INFERENCE_SECONDS + 4)
+            if not line:
+                raise RuntimeError("worker closed stdout unexpectedly")
+            resp = json.loads(line)
+        except Exception:
+            self.close()
+            raise
+        if not isinstance(resp, dict) or not resp.get("ok"):
+            err = resp.get("error") if isinstance(resp, dict) else "invalid worker response"
+            if err == "TimeoutError":
+                raise TimeoutError("worker inference exceeded its time budget")
+            raise RuntimeError(err or "worker inference failed")
+        return resp
+
+    def embed(self, texts, kind="document"):
+        resp = self._request(
+            "embed", {"op": "embed", "texts": list(texts), "kind": kind}
+        )
+        return resp["embeddings"]
+
+    def score(self, query, documents):
+        resp = self._request(
+            "rerank", {"op": "rerank", "query": query, "documents": list(documents)}
+        )
+        return resp["results"]
 
 
 class Handler(BaseHTTPRequestHandler):
     scorer = None
+    embedder = None
+    runtime = None
     inference_lock = threading.Lock()
     draining = threading.Event()
 
@@ -119,7 +374,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/health":
             return self.reply(404, {"error": "not found"})
-        data = {"model": MODEL, "ready": True, "revision": REVISION}
+        data = {
+            "model": MODEL,
+            "embedding_model": EMBEDDING_MODEL,
+            "ready": True,
+            "revision": REVISION,
+        }
         challenge = self.headers.get("X-KH-Challenge", "")
         if SECRET and 0 < len(challenge) <= 128:
             data["proof"] = signature("health:" + challenge + ":" + REVISION)
@@ -137,31 +397,75 @@ class Handler(BaseHTTPRequestHandler):
             # Do not terminate an active model call or accept more inference.
             def drain():
                 with self.inference_lock:
+                    if self.runtime is not None:
+                        self.runtime.close()
                     self.server.shutdown()
             threading.Thread(target=drain, daemon=True).start()
         self.reply(200, {"stopping": True})
 
-    def do_POST(self):
-        if self.path == "/shutdown":
-            return self.shutdown_managed()
-        if self.path != "/rerank":
-            return self.reply(404, {"error": "not found"})
-        revision = self.headers.get("X-KH-Revision")
-        if (revision is not None and revision != REVISION) or (SECRET and revision != REVISION):
-            return self.reply(409, {"error": "helper revision mismatch", "revision": REVISION})
+    def _read_json_body(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > MAX_BODY:
-                return self.reply(413, {"error": "request size out of bounds"})
+        except ValueError:
+            return None, (400, {"error": "invalid content length"})
+        if length <= 0 or length > MAX_BODY:
+            return None, (413, {"error": "request size out of bounds"})
+        try:
             data = json.loads(self.rfile.read(length))
-            if not isinstance(data, dict):
-                raise ValueError()
-            query, docs = data.get("query"), data.get("documents")
-            if (not isinstance(query, str) or not query.strip() or
-                    not isinstance(docs, list) or not 1 <= len(docs) <= 128 or
-                    any(not isinstance(d, str) for d in docs)):
-                raise ValueError()
         except (ValueError, TypeError, UnicodeDecodeError):
+            return None, (400, {"error": "invalid JSON request body"})
+        if not isinstance(data, dict):
+            return None, (400, {"error": "expected JSON object"})
+        return data, None
+
+    def _check_revision(self):
+        revision = self.headers.get("X-KH-Revision")
+        if (revision is not None and revision != REVISION) or (SECRET and revision != REVISION):
+            self.reply(409, {"error": "helper revision mismatch", "revision": REVISION})
+            return False
+        return True
+
+    def _handle_embed(self):
+        if not self._check_revision():
+            return
+        data, err = self._read_json_body()
+        if err is not None:
+            return self.reply(*err)
+        texts = data.get("texts")
+        kind = data.get("kind", "document")
+        if (not isinstance(texts, list) or not 1 <= len(texts) <= 128 or
+                any(not isinstance(t, str) or not t.strip() for t in texts) or
+                kind not in ("query", "document")):
+            return self.reply(400, {"error": "expected 1..128 non-empty texts and kind query|document"})
+        if self.draining.is_set():
+            return self.reply(503, {"error": "local helper is stopping"})
+        if not self.inference_lock.acquire(timeout=LOCK_WAIT_SECONDS):
+            return self.reply(503, {"error": "local helper is busy"})
+        try:
+            if self.draining.is_set():
+                return self.reply(503, {"error": "local helper is stopping"})
+            try:
+                embeddings = self.embedder(texts, kind)
+            except Exception:
+                return self.reply(500, {"error": "local embedding inference failed"})
+            self.reply(200, {
+                "model": EMBEDDING_MODEL,
+                "revision": REVISION,
+                "embeddings": embeddings,
+            })
+        finally:
+            self.inference_lock.release()
+
+    def _handle_rerank(self):
+        if not self._check_revision():
+            return
+        data, err = self._read_json_body()
+        if err is not None:
+            return self.reply(*err)
+        query, docs = data.get("query"), data.get("documents")
+        if (not isinstance(query, str) or not query.strip() or
+                not isinstance(docs, list) or not 1 <= len(docs) <= 128 or
+                any(not isinstance(d, str) for d in docs)):
             return self.reply(400, {"error": "expected query and 1..128 document strings"})
         if self.draining.is_set():
             return self.reply(503, {"error": "local reranker is stopping"})
@@ -178,20 +482,38 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.inference_lock.release()
 
+    def do_POST(self):
+        if self.path == "/shutdown":
+            return self.shutdown_managed()
+        if self.path == "/embed":
+            return self._handle_embed()
+        if self.path == "/rerank":
+            return self._handle_rerank()
+        return self.reply(404, {"error": "not found"})
+
 
 if __name__ == "__main__":
-    mode, cache = sys.argv[1:]
-    if mode == "--download":
-        download(cache)
-    elif mode == "--serve":
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--download":
+        download(args[1])
+    elif len(args) == 3 and args[0] == "--worker":
+        run_worker(args[1], args[2])
+    elif len(args) == 2 and args[0] == "--serve":
+        cache = args[1]
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
-        # Bind before expensive loading: competing processes cannot load twice.
+        # Bind before serving: competing processes cannot bind twice.
         server = ThreadingHTTPServer(("127.0.0.1", 11435), Handler)
-        Handler.scorer = staticmethod(load_scorer(cache))
+        rt = None
+        rt = ModelRuntime(cache)
+        Handler.scorer = staticmethod(rt.score)
+        Handler.embedder = staticmethod(rt.embed)
+        Handler.runtime = rt
         try:
             server.serve_forever()
         finally:
+            if rt is not None:
+                rt.close()
             server.server_close()
     else:
         raise SystemExit("unknown mode")

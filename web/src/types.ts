@@ -100,6 +100,7 @@ export interface SessionSummary {
 }
 
 export interface StateSnapshot {
+  build_id?: string
   session_id: string
   session_title?: string
   cwd: string
@@ -162,6 +163,168 @@ export interface ConnectorView {
   name: string
   status: string
   tools?: string[]
+  resources?: boolean
+  prompts?: boolean
+  services?: string[]
+  error?: string
+}
+
+export interface TurnStatSummary {
+  timestamp: string
+  provider?: string
+  model?: string
+  effort?: string
+  in_tokens: number
+  cached_tokens: number
+  out_tokens: number
+  think_tokens: number
+  context_tokens: number
+  window_tokens: number
+  ttft_ms: number
+  elapsed_ms: number
+  attempts: number
+  completed: number
+}
+
+export interface SessionStatsView {
+  turns: number
+  in_tokens: number
+  cached_tokens: number
+  out_tokens: number
+  think_tokens: number
+  avg_ttft_ms: number
+  avg_elapsed_ms: number
+  recent_turns?: TurnStatSummary[]
+}
+
+export interface ToolMetricView {
+  name: string
+  calls: number
+  errors: number
+  avg_latency_ms: number
+}
+
+export interface WorkspaceStatsView {
+  sessions_total: number
+  main_sessions: number
+  subagent_sessions: number
+  user_turns: number
+  attempts_total: number
+  attempts_completed: number
+  attempts_failed: number
+  attempts_interrupted: number
+  recorded_turns: number
+  total_in_tokens: number
+  total_cached_tokens: number
+  total_out_tokens: number
+  total_think_tokens: number
+  avg_ttft_ms: number
+  avg_elapsed_ms: number
+  hosted_actions: number
+  tool_leaderboard?: ToolMetricView[]
+}
+
+export interface MemoryStatsView {
+  db_bytes: number
+  total_notes: number
+  active_notes: number
+  superseded_notes: number
+  forgotten_notes: number
+  expired_notes: number
+  repo_active_notes: number
+  global_active_notes: number
+  other_repo_active_notes: number
+  critical_notes: number
+  by_kind?: Record<string, number>
+  by_source?: Record<string, number>
+  procedures_count: number
+  procedure_bytes: number
+  vector_model?: string
+  vectors_current_model: number
+  vectors_stale_rows: number
+  vector_eligible_notes: number
+}
+
+export interface HybridStatusView {
+  ready: boolean
+  revision_match: boolean
+  venv_exists: boolean
+  cache_ready: boolean
+  embedding_model: string
+  reranker_model: string
+  endpoint: string
+  error?: string
+}
+
+export interface RecallStatsView {
+  elapsed_ms: number
+  loaded_count: number
+  skip_reason?: string
+  critical_considered: number
+  critical_selected: number
+  critical_present: number
+  critical_overflow: number
+  lexical_attempted: boolean
+  lexical_complete: boolean
+  lexical_terms: number
+  lexical_hits: number
+  semantic_enabled: boolean
+  semantic_attempted: boolean
+  semantic_complete: boolean
+  semantic_fallback: boolean
+  semantic_hits: number
+  rerank_enabled: boolean
+  rerank_attempted: boolean
+  rerank_complete: boolean
+  rerank_fallback: boolean
+  rerank_candidates: number
+  rerank_scored: number
+  rerank_rejected: number
+  procedures_selected: number
+  procedures_loaded: number
+  procedures_overflow: number
+}
+
+export interface BootstrapBreakdown {
+  core_bytes: number
+  runtime_bytes: number
+  project_bytes: number
+  tool_metadata_bytes: number
+  total_bytes: number
+  exposed_tools: number
+  available_tools: number
+}
+
+export interface TaskTimingsView {
+  startup_ms: number
+  context_ms: number
+  execution_ms: number
+  report_ms: number
+  completed_tasks: number
+}
+
+export interface EcosystemStatsView {
+  max_agents: number
+  live: number
+  available: number
+  managers: number
+  workers: number
+  states?: Record<string, number>
+  task_timings?: TaskTimingsView
+}
+
+export interface LearnerStatusView {
+  enabled: boolean
+  model?: string
+  queue_depth: number
+  queue_cap: number
+}
+
+export interface ProviderStatusView {
+  id: string
+  display_name: string
+  available: boolean
+  model_count: number
   error?: string
 }
 
@@ -184,6 +347,15 @@ export interface DiagnosticsPayload {
   last_stats?: TurnStats
   workers_live: number
   workers_total: number
+  session_stats?: SessionStatsView
+  workspace_stats?: WorkspaceStatsView
+  memory_stats?: MemoryStatsView
+  hybrid_status?: HybridStatusView
+  recall_stats?: RecallStatsView
+  bootstrap_stats?: BootstrapBreakdown
+  ecosystem_stats?: EcosystemStatsView
+  learner_stats?: LearnerStatusView
+  providers?: ProviderStatusView[]
 }
 
 export interface MemoryNoteView {

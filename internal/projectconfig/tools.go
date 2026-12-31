@@ -210,8 +210,14 @@ func (l *loader) command(key, path string) {
 	l.config.commandPaths[key] = path
 	l.config.CommandDirs[key] = filepath.Dir(path)
 	delete(l.config.commandRoots, key)
-	if strings.HasPrefix(strings.TrimSpace(string(data)), "---") {
-		l.warn(path, "command/skill frontmatter is reference text only; metadata such as allowed-tools, model, hooks and invocation restrictions is not enforced")
+	text := string(data)
+	if strings.HasPrefix(strings.TrimSpace(text), "---") {
+		fm := frontmatter(text)
+		if fm == nil {
+			l.warn(path, "malformed command/skill frontmatter; metadata such as allowed-tools, model, hooks and invocation restrictions is not enforced")
+		} else if unsupported := unsupportedFrontmatterKeys(fm); len(unsupported) > 0 {
+			l.warn(path, fmt.Sprintf("command/skill frontmatter contains unsupported keys (%s); metadata such as allowed-tools, model, hooks and invocation restrictions is not enforced", strings.Join(unsupported, ", ")))
+		}
 	}
 }
 
@@ -254,6 +260,33 @@ func frontmatter(text string) []string {
 	}
 	return nil
 }
+func unsupportedFrontmatterKeys(lines []string) []string {
+	var unsupported []string
+	seen := map[string]bool{}
+	for _, line := range lines {
+		if line == "" || line[0] == ' ' || line[0] == '\t' {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		field, _, found := strings.Cut(trimmed, ":")
+		if !found {
+			continue
+		}
+		key := strings.Trim(strings.TrimSpace(field), "\"'")
+		if key == "" || key == "name" || key == "description" {
+			continue
+		}
+		if !seen[key] {
+			seen[key] = true
+			unsupported = append(unsupported, key)
+		}
+	}
+	return unsupported
+}
+
 func hasMetadata(text, key string) bool {
 	for _, line := range frontmatter(text) {
 		field, _, found := strings.Cut(strings.TrimSpace(line), ":")

@@ -63,3 +63,7 @@ Ask the main agent to delegate when you want parallel work. [Native workers](fea
 ## Contributing
 
 Coding agents should start at [AGENTS.md](AGENTS.md). Read [architecture](features/architecture.md), [development](features/development.md), and [documentation maintenance](features/CONTRIBUTING.md) before making changes.
+
+## License
+
+kh is licensed under the MIT + No Capture License (MITNC-1.1) (`LicenseRef-MITNC-1.1`, source-available). See [LICENSE](LICENSE) for the full text.

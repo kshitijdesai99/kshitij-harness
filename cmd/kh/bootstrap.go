@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"kh/internal/tools"
+	"kh/internal/webui"
 )
 
 // These are component bytes, not provider wire sizes or tokenizer counts.
@@ -46,4 +47,16 @@ func (d bootstrapDiagnostic) summary() string {
 		fmt.Fprintln(&out, warning)
 	}
 	return out.String()
+}
+
+func (d bootstrapDiagnostic) breakdown() webui.BootstrapBreakdown {
+	return webui.BootstrapBreakdown{
+		CoreBytes:         d.core,
+		RuntimeBytes:      d.runtime,
+		ProjectBytes:      d.project,
+		ToolMetadataBytes: d.toolMetadata,
+		TotalBytes:        d.core + d.runtime + d.project + d.toolMetadata,
+		ExposedTools:      d.exposed,
+		AvailableTools:    d.available,
+	}
 }

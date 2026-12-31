@@ -1,6 +1,6 @@
 # Native agent ecosystem
 
-Delegate independent tasks recursively, with one shared directory and capacity budget.
+The main agent can delegate independent tasks to workers that run in the background or in tmux panes. Workers can become managers and delegate further. All agents share one limit on the number of active sessions.
 
 Introduced **2026-09-29** · commit `277c243` (tmux sub-agent commands).
 
@@ -95,7 +95,7 @@ The harness provides tools and visibility; the agent remains responsible for cho
 | 2026-11-06 | Added bounded direct-child result publications and a live parent-terminal observer, without transcript sharing, historical replay or automatic model-context injection. | Current change |
 | 2026-11-06 | Paired each visible result with its immutable original task through a presentation-only API, keeping coordination APIs conclusion-only. | Current change |
 | 2026-12-09 | Defined manager and worker responsibilities and reused their runtime guidance on promotion and demotion. | Working tree |
-| 2026-12-22 | Added tmux-free headless worker transport, first-class non-blocking `delegate` tool, reactive Web UI manager wakeup with nested worker sessions, root headless peer receiver, and streamlined worker runtime guidance (skipping redundant auto-rebuilds, empty workspace probes, and completion `agents send` calls). | Current change |
+| 2026-12-22 | Added tmux-free headless worker transport, first-class non-blocking `delegate` tool, reactive Web UI manager wakeup with nested worker sessions, root headless peer receiver, and streamlined worker runtime guidance (skipping redundant auto-rebuilds, empty workspace probes, and completion `agents send` calls). | `cc1bfbc` |
 
 ## Inspect
 

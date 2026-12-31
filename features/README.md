@@ -1,10 +1,10 @@
 # Features
 
-Use this index to see what kh does, when each capability first appeared, and what followed. Each feature has one owning page for operating instructions, limitations, evidence, and dated development history—no separate manual to maintain.
+Each guide covers how to use a feature, its limits and how it has changed. Start with the [Web UI](web-ui.md) or [terminal](chat-modes.md), then explore [delegation](native-agents.md) and [memory](knowledge-store.md).
 
-**Introduced** means the first implementation in Git, not the date its documentation was written. “What followed” is a short signpost, not a complete changelog; dates and commit references live on the linked page. Baseline: `dee1c86`, inspected October 25, 2026. Source/test links are evidence, not a claim of fresh passing tests.
+**Introduced** gives the first implementation date in Git. **What followed** highlights later changes. The index began with commit `dee1c86`, reviewed on 25 October 2026. The linked guides reference commits and relevant tests. Check the latest results before relying on a test outcome.
 
-Shared guides: [Architecture](architecture.md) · [Development](development.md) · [Maintenance](CONTRIBUTING.md)
+Shared guides include [architecture](architecture.md), [development](development.md) and [documentation maintenance](CONTRIBUTING.md).
 
 ## Execution and context
 
@@ -60,7 +60,7 @@ Shared guides: [Architecture](architecture.md) · [Development](development.md) 
 | Feature | Introduced | What followed |
 |---|---|---|
 | [Keyword recall](keyword-recall.md) | 2026-09-29 | Bounded critical-first hierarchy, fresh synopsis, contextual matching |
-| [Hybrid retrieval](hybrid-retrieval.md) | 2026-10-16 | Managed local models, [runtime](hybrid-runtime.md), and applicability scoring |
+| [Hybrid retrieval](hybrid-retrieval.md) | 2026-10-16 | Unified 8-bit ONNX Harrier/GTE [runtime](hybrid-runtime.md) and applicability scoring |
 | [Retrieval diagnostics](retrieval-diagnostics.md) | 2026-10-23 | Candidate scores, rejection and fallback details |
 | [Procedure learning](procedure-learning.md) | 2026-10-23 | No later changes at baseline |
 | [Procedure loading](procedure-loading.md) | 2026-10-23 | Relevance diagnostics and autonomous population |
@@ -89,10 +89,10 @@ Shared guides: [Architecture](architecture.md) · [Development](development.md) 
 
 | Feature | Introduced | What followed |
 |---|---|---|
-| [Provider state and boundaries](provider-state.md) | 2026-09-28 | Backend-neutral contract, failure cleanup and separate conversation-event observation |
+| [Provider state and boundaries](provider-state.md) | 2026-09-28 | Codex and Antigravity checkpoints, conversation events and provider switching |
 | [Authentication and connection recovery](connection-recovery.md) | 2026-09-28 | Retry/idle handling and expired-token recovery |
 | [Rebuild and updates](startup-rebuild.md) | 2026-10-04 | Automatic rebuild/re-exec at startup |
-| [Managed hybrid runtime](hybrid-runtime.md) | 2026-10-23 | Bounded contention and revision-aware helpers |
+| [Managed hybrid runtime](hybrid-runtime.md) | 2026-10-23 | Unified ONNX `/embed` and `/rerank` helper, sequential single-session loading, and revision fencing |
 
 ## Using and maintaining this catalog
 

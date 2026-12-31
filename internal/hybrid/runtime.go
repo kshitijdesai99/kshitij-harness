@@ -1,9 +1,8 @@
-// Package hybrid manages the opt-in local memory retrieval services. It has no
+// Package hybrid manages the opt-in local memory retrieval service. It has no
 // init side effects: callers must only invoke it when hybrid mode is requested.
 package hybrid
 
 import (
-	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -25,12 +24,13 @@ import (
 
 const (
 	DefaultEndpoint   = "http://127.0.0.1:11435/rerank"
-	RerankerModel     = "Qwen/Qwen3-Reranker-0.6B"
-	EmbeddingEndpoint = "http://127.0.0.1:11434"
-	EmbeddingModel    = "qwen3-embedding:0.6b"
+	RerankerModel     = "onnx-community/gte-multilingual-reranker-base"
+	EmbeddingEndpoint = "http://127.0.0.1:11435/embed"
+	EmbeddingModel    = "onnx-community/harrier-oss-v1-0.6b-ONNX"
 	// Longer than the prototype's 64-byte secrets so old binaries cannot
 	// authenticate and replace a helper started by this runtime.
 	helperSecretPrefix = "kh-helper-v1:"
+	readyMarker        = EmbeddingModel + "\n" + RerankerModel
 )
 
 //go:embed reranker.py
@@ -41,10 +41,11 @@ var HelperRevision = fmt.Sprintf("%x", sha256.Sum256([]byte(helper)))
 
 var client = &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Ensure explicitly installs Python dependencies and downloads both models, then
-// starts the services, explicitly upgrading an authenticated managed helper if
-// its revision differs. No binary installer is run: Python 3 and Ollama must exist.
-// Downloads/installations have a 30 minute overall limit and honor cancellation.
+// Ensure explicitly installs Python dependencies and downloads both ONNX models,
+// then starts the unified local helper, explicitly upgrading an authenticated
+// managed helper if its revision differs. No binary installer is run: Python 3
+// must exist. Downloads/installations have a 30 minute overall limit and honor
+// cancellation.
 func Ensure(ctx context.Context, progress func(string)) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
@@ -53,13 +54,6 @@ func Ensure(ctx context.Context, progress func(string)) error {
 			if progress != nil {
 				progress(s)
 			}
-		}
-		if err := ollama(ctx, root); err != nil {
-			return err
-		}
-		report("Downloading Ollama " + EmbeddingModel)
-		if err := pull(ctx, report); err != nil {
-			return err
 		}
 		python := filepath.Join(root, "venv", "bin", "python")
 		if _, err := os.Stat(python); err != nil {
@@ -72,30 +66,74 @@ func Ensure(ctx context.Context, progress func(string)) error {
 				return err
 			}
 		}
-		report("Installing local reranker dependencies (torch and transformers)")
-		if err := run(ctx, root, python, "-m", "pip", "install", "--disable-pip-version-check", "torch>=2.6,<3", "transformers>=4.51,<5"); err != nil {
+		report("Installing local hybrid dependencies (onnxruntime, tokenizers, numpy, huggingface-hub)")
+		if err := run(ctx, root, python, "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "onnxruntime>=1.20,<2", "tokenizers>=0.20,<1", "numpy>=1.26,<3", "huggingface-hub>=0.25"); err != nil {
 			return err
 		}
-		report("Downloading " + RerankerModel)
+		report("Downloading " + EmbeddingModel + " and " + RerankerModel)
 		if err := run(ctx, root, python, "-u", "-c", helper, "--download", filepath.Join(root, "cache")); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(root, "ready"), []byte(RerankerModel), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "ready"), []byte(readyMarker), 0600); err != nil {
 			return err
 		}
-		report("Starting local reranker (cold loading can take about a minute)")
+		report("Starting local hybrid service")
 		return start(ctx, root, true)
 	})
 }
 
-// Start reuses or starts the cached local services, without pip or model pulls.
+// HelperStatus reports a non-mutating health snapshot of the local hybrid ONNX
+// retrieval helper without starting processes, acquiring locks, or downloading.
+type HelperStatus struct {
+	Ready          bool   `json:"ready"`
+	RevisionMatch  bool   `json:"revision_match"`
+	VenvExists     bool   `json:"venv_exists"`
+	CacheReady     bool   `json:"cache_ready"`
+	EmbeddingModel string `json:"embedding_model"`
+	RerankerModel  string `json:"reranker_model"`
+	Endpoint       string `json:"endpoint"`
+	Error          string `json:"error,omitempty"`
+}
+
+// Status inspects the local hybrid ONNX helper and on-disk setup without
+// mutating state, starting services, or downloading models.
+func Status(ctx context.Context) HelperStatus {
+	st := HelperStatus{
+		EmbeddingModel: EmbeddingModel,
+		RerankerModel:  RerankerModel,
+		Endpoint:       strings.TrimSuffix(DefaultEndpoint, "/rerank"),
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	root := filepath.Join(home, ".kh", "hybrid")
+	if info, err := os.Stat(filepath.Join(root, "venv", "bin", "python")); err == nil && !info.IsDir() {
+		st.VenvExists = true
+	}
+	if marker, err := os.ReadFile(filepath.Join(root, "ready")); err == nil && string(marker) == readyMarker {
+		st.CacheReady = true
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	h, err := health(probeCtx, root)
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	if h != nil {
+		st.Ready = h.Ready
+		st.RevisionMatch = h.Revision == HelperRevision && h.managed
+	}
+	return st
+}
+
+// Start reuses or starts the cached local service, without pip or model pulls.
 // It never replaces a different revision: only explicit Ensure may upgrade it.
-// A cold model load may take up to 90 seconds. Missing setup is an explicit error.
+// Missing setup is an explicit error.
 func Start(ctx context.Context) error {
 	return locked(ctx, false, func(root string) error {
-		if err := ollama(ctx, root); err != nil {
-			return err
-		}
 		return start(ctx, root, false)
 	})
 }
@@ -139,12 +177,13 @@ func locked(ctx context.Context, create bool, fn func(string) error) error {
 }
 
 type helperHealth struct {
-	Model     string `json:"model"`
-	Ready     bool   `json:"ready"`
-	Revision  string `json:"revision"`
-	Proof     string `json:"proof"`
-	challenge string
-	managed   bool
+	Model          string `json:"model"`
+	EmbeddingModel string `json:"embedding_model"`
+	Ready          bool   `json:"ready"`
+	Revision       string `json:"revision"`
+	Proof          string `json:"proof"`
+	challenge      string
+	managed        bool
 }
 
 func signature(secret []byte, message string) string {
@@ -179,12 +218,12 @@ func health(ctx context.Context, root string) (*helperHealth, error) {
 		if errors.Is(err, syscall.ECONNREFUSED) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("local reranker health unavailable: %w", err)
+		return nil, fmt.Errorf("local hybrid health unavailable: %w", err)
 	}
 	defer res.Body.Close()
 	var h helperHealth
-	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&h) != nil || h.Model != RerankerModel || !h.Ready {
-		return nil, errors.New("port 11435 is occupied by a service that is not the expected Qwen reranker")
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&h) != nil || h.Model != RerankerModel || h.EmbeddingModel != EmbeddingModel || !h.Ready {
+		return nil, errors.New("port 11435 is occupied by a service that is not the expected hybrid helper")
 	}
 	h.challenge = challenge
 	if secret, err := os.ReadFile(filepath.Join(root, "helper.secret")); err == nil && validHelperSecret(secret) {
@@ -212,18 +251,18 @@ func start(ctx context.Context, root string, allowUpgrade bool) error {
 		return nil
 	}
 	if h != nil && (!h.managed || h.Revision == "") {
-		return errors.New("local reranker helper is outdated or unmanaged and cannot be safely upgraded; stop the service on port 11435 manually, then run /memory hybrid on")
+		return errors.New("local hybrid helper is outdated or unmanaged and cannot be safely upgraded; stop the service on port 11435 manually, then run /memory hybrid on")
 	}
 	if h != nil && !allowUpgrade {
-		return errors.New("local reranker helper revision differs from this build; run /memory hybrid on to explicitly upgrade it")
+		return errors.New("local hybrid helper revision differs from this build; run /memory hybrid on to explicitly upgrade it")
 	}
 	marker, err := os.ReadFile(filepath.Join(root, "ready"))
-	if err != nil || string(marker) != RerankerModel {
-		return errors.New("local reranker cache is not set up; run /memory hybrid on")
+	if err != nil || string(marker) != readyMarker {
+		return errors.New("local hybrid cache is not set up; run /memory hybrid on")
 	}
 	python := filepath.Join(root, "venv", "bin", "python")
 	if _, err := exec.LookPath(python); err != nil {
-		return fmt.Errorf("local reranker interpreter is unavailable: %w", err)
+		return fmt.Errorf("local hybrid interpreter is unavailable: %w", err)
 	}
 	if h != nil {
 		if err := stopHelper(ctx, root, h); err != nil {
@@ -243,7 +282,7 @@ func start(ctx context.Context, root string, allowUpgrade bool) error {
 		return err
 	}
 	cmd := exec.Command(python, "-u", "-c", helper, "--serve", filepath.Join(root, "cache"))
-	cmd.Env = append(os.Environ(), "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1", "HF_HUB_DISABLE_TELEMETRY=1", "KH_RERANKER_REVISION="+HelperRevision, "KH_RERANKER_SECRET="+secret)
+	cmd.Env = append(os.Environ(), "HF_HUB_OFFLINE=1", "HF_HUB_DISABLE_TELEMETRY=1", "KH_RERANKER_REVISION="+HelperRevision, "KH_RERANKER_SECRET="+secret)
 	done, err := detach(cmd, filepath.Join(root, "reranker.log"))
 	if err != nil {
 		return err
@@ -252,8 +291,8 @@ func start(ctx context.Context, root string, allowUpgrade bool) error {
 	defer cancel()
 	for {
 		if current, err := health(wait, root); err != nil {
-			// Our child binds before cold loading. Its health request can time
-			// out while loading, but an unrelated listener must never be treated
+			// Our child binds before loading. Its health request can time out
+			// while loading, but an unrelated listener must never be treated
 			// as a free port by the initial health check.
 			var timeout interface{ Timeout() bool }
 			if !errors.As(err, &timeout) || !timeout.Timeout() || wait.Err() != nil {
@@ -265,16 +304,16 @@ func start(ctx context.Context, root string, allowUpgrade bool) error {
 				return nil
 			}
 			_ = cmd.Process.Kill()
-			return errors.New("local reranker startup found an unexpected helper revision")
+			return errors.New("local hybrid startup found an unexpected helper revision")
 		}
 		select {
 		case err := <-done:
-			return fmt.Errorf("local reranker exited (%v); see %s", err, filepath.Join(root, "reranker.log"))
+			return fmt.Errorf("local hybrid helper exited (%v); see %s", err, filepath.Join(root, "reranker.log"))
 		default:
 		}
 		if err := pause(wait); err != nil {
 			_ = cmd.Process.Kill()
-			return fmt.Errorf("local reranker startup: %w; see %s", err, filepath.Join(root, "reranker.log"))
+			return fmt.Errorf("local hybrid startup: %w; see %s", err, filepath.Join(root, "reranker.log"))
 		}
 	}
 }
@@ -296,11 +335,11 @@ func stopHelper(ctx context.Context, root string, h *helperHealth) error {
 	req.Header.Set("Authorization", "Bearer "+signature(secret, "shutdown:"+h.challenge+":"+h.Revision))
 	res, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("local reranker upgrade shutdown: %w", err)
+		return fmt.Errorf("local hybrid upgrade shutdown: %w", err)
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("local reranker refused managed shutdown: HTTP %d", res.StatusCode)
+		return fmt.Errorf("local hybrid helper refused managed shutdown: HTTP %d", res.StatusCode)
 	}
 	for {
 		current, err := health(wait, root)
@@ -309,123 +348,15 @@ func stopHelper(ctx context.Context, root string, h *helperHealth) error {
 				return nil
 			}
 			if !current.managed {
-				return errors.New("local reranker listener changed during upgrade; refusing to replace it")
+				return errors.New("local hybrid listener changed during upgrade; refusing to replace it")
 			}
 		}
 		// A draining server may reset a queued health connection. Wait for
 		// confirmed connection refusal before launching any replacement.
 		if err := pause(wait); err != nil {
-			return fmt.Errorf("local reranker did not stop for upgrade: %w", err)
+			return fmt.Errorf("local hybrid helper did not stop for upgrade: %w", err)
 		}
 	}
-}
-
-func ollama(ctx context.Context, root string) error {
-	available := func() bool {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, EmbeddingEndpoint+"/api/tags", nil)
-		res, err := client.Do(req)
-		if err != nil {
-			return false
-		}
-		defer res.Body.Close()
-		var tags struct {
-			Models []json.RawMessage `json:"models"`
-		}
-		return res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&tags) == nil && tags.Models != nil
-	}
-	if available() {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	binary := filepath.Join(home, ".kh", "ollama-runtime", "ollama")
-	if _, err := os.Stat(binary); err != nil {
-		binary, err = exec.LookPath("ollama")
-		if err != nil {
-			return errors.New("hybrid setup requires Ollama: install Ollama or place its binary at ~/.kh/ollama-runtime/ollama")
-		}
-	}
-	cmd := exec.Command(binary, "serve")
-	// Share Ollama's normal model store (or the user's OLLAMA_MODELS override)
-	// instead of creating a second store that the desktop app cannot see.
-	cmd.Env = append(os.Environ(), "OLLAMA_HOST=127.0.0.1:11434")
-	done, err := detach(cmd, filepath.Join(root, "ollama.log"))
-	if err != nil {
-		return err
-	}
-	wait, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	for {
-		if available() {
-			return nil
-		}
-		select {
-		case err := <-done:
-			return fmt.Errorf("Ollama exited (%v); see %s", err, filepath.Join(root, "ollama.log"))
-		default:
-		}
-		if err := pause(wait); err != nil {
-			_ = cmd.Process.Kill()
-			return fmt.Errorf("Ollama startup: %w", err)
-		}
-	}
-}
-
-func pull(ctx context.Context, progress func(string)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, EmbeddingEndpoint+"/api/pull", strings.NewReader(`{"model":"`+EmbeddingModel+`","stream":true}`))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	// Pulls are intentionally longer than health checks, but still deadline bounded.
-	c := &http.Client{Timeout: 25 * time.Minute, Transport: client.Transport, CheckRedirect: client.CheckRedirect}
-	res, err := c.Do(req)
-	if err != nil {
-		return fmt.Errorf("Ollama embedding pull: %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("Ollama embedding pull: HTTP %d", res.StatusCode)
-	}
-	scan := bufio.NewScanner(res.Body)
-	scan.Buffer(make([]byte, 4096), 1<<20)
-	success := false
-	last := ""
-	for scan.Scan() {
-		var p struct {
-			Status    string `json:"status"`
-			Error     string `json:"error"`
-			Total     int64  `json:"total"`
-			Completed int64  `json:"completed"`
-		}
-		if err := json.Unmarshal(scan.Bytes(), &p); err != nil {
-			return fmt.Errorf("invalid Ollama pull progress: %w", err)
-		}
-		if p.Error != "" {
-			return fmt.Errorf("Ollama embedding pull: %s", p.Error)
-		}
-		message := p.Status
-		if p.Total > 0 {
-			message += fmt.Sprintf(" %d%%", int(float64(p.Completed)/float64(p.Total)*100))
-		}
-		if message != last {
-			progress(message)
-			last = message
-		}
-		success = p.Status == "success"
-	}
-	if err := scan.Err(); err != nil {
-		return fmt.Errorf("Ollama embedding pull: %w", err)
-	}
-	if !success {
-		return errors.New("Ollama embedding pull ended without success")
-	}
-	return nil
 }
 
 func protectedLog(path string) (*os.File, error) {
@@ -449,7 +380,7 @@ func run(ctx context.Context, root, binary string, args ...string) error {
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Stdout = log
 	cmd.Stderr = log
-	cmd.Env = append(os.Environ(), "HF_HUB_DISABLE_TELEMETRY=1", "PIP_CACHE_DIR="+filepath.Join(root, "pip-cache"))
+	cmd.Env = append(os.Environ(), "HF_HUB_DISABLE_TELEMETRY=1", "HF_HUB_DISABLE_XET=1", "PIP_CACHE_DIR="+filepath.Join(root, "pip-cache"))
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

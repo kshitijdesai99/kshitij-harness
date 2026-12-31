@@ -21,6 +21,8 @@ import (
 	"kh/internal/hybrid"
 )
 
+const readyMarker = hybrid.EmbeddingModel + "\n" + hybrid.RerankerModel
+
 func home(t *testing.T, setup bool) string {
 	t.Helper()
 	h := t.TempDir()
@@ -46,49 +48,13 @@ func server(t *testing.T, address string, handler http.Handler) bool {
 	return true
 }
 
-// Reuse an existing Ollama only for read-only Start tests; never pull against it.
-func ollamaFixture(t *testing.T, requireMock bool) {
-	t.Helper()
-	if server(t, "127.0.0.1:11434", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/tags":
-			w.Write([]byte(`{"models":[]}`))
-		case "/api/pull":
-			var body struct {
-				Model  string `json:"model"`
-				Stream bool   `json:"stream"`
-			}
-			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != hybrid.EmbeddingModel || !body.Stream {
-				t.Error("invalid pull request")
-			}
-			w.Write([]byte("{\"status\":\"pulling\",\"total\":100,\"completed\":50}\n{\"status\":\"success\"}\n"))
-		default:
-			t.Errorf("unexpected Ollama path %s", r.URL.Path)
-			http.NotFound(w, r)
-		}
-	})) {
-		return
-	}
-	if requireMock {
-		t.Skip("11434 occupied; refusing to pull from an existing service")
-	}
-	res, err := (&http.Client{Timeout: time.Second}).Get(hybrid.EmbeddingEndpoint + "/api/tags")
-	if err != nil {
-		t.Skip("11434 unavailable for mock Ollama")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		t.Skip("11434 is not an available Ollama")
-	}
-}
-
 func signHelper(secret []byte, message string) string {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte(message))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func rerankerFixture(t *testing.T, model string) {
+func helperFixture(t *testing.T, model, embeddingModel string) {
 	t.Helper()
 	secret := strings.Repeat("f", 64)
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".kh", "hybrid", "helper.secret"), []byte(secret), 0600); err != nil {
@@ -96,9 +62,15 @@ func rerankerFixture(t *testing.T, model string) {
 	}
 	if !server(t, "127.0.0.1:11435", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proof := signHelper([]byte(secret), "health:"+r.Header.Get("X-KH-Challenge")+":"+hybrid.HelperRevision)
-		json.NewEncoder(w).Encode(map[string]any{"model": model, "ready": true, "revision": hybrid.HelperRevision, "proof": proof})
+		json.NewEncoder(w).Encode(map[string]any{
+			"model":           model,
+			"embedding_model": embeddingModel,
+			"ready":           true,
+			"revision":        hybrid.HelperRevision,
+			"proof":           proof,
+		})
 	})) {
-		t.Skip("11435 occupied; refusing to interfere with existing reranker")
+		t.Skip("11435 occupied; refusing to interfere with existing hybrid helper")
 	}
 }
 
@@ -139,17 +111,25 @@ func TestCancellationDoesNotRunSetup(t *testing.T) {
 }
 
 func TestStartReusesOnlyMatchingModel(t *testing.T) {
-	for _, model := range []string{hybrid.RerankerModel, "wrong-model"} {
-		t.Run(model, func(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		model          string
+		embeddingModel string
+		wantOK         bool
+	}{
+		{"matching", hybrid.RerankerModel, hybrid.EmbeddingModel, true},
+		{"wrong-reranker", "wrong-model", hybrid.EmbeddingModel, false},
+		{"wrong-embedder", hybrid.RerankerModel, "wrong-embedder", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			home(t, true)
-			ollamaFixture(t, false)
-			rerankerFixture(t, model)
+			helperFixture(t, tc.model, tc.embeddingModel)
 			t.Setenv("PATH", t.TempDir())
 			err := hybrid.Start(context.Background())
-			if model == hybrid.RerankerModel && err != nil {
+			if tc.wantOK && err != nil {
 				t.Fatal(err)
 			}
-			if model != hybrid.RerankerModel && (err == nil || !strings.Contains(err.Error(), "not the expected")) {
+			if !tc.wantOK && (err == nil || !strings.Contains(err.Error(), "not the expected")) {
 				t.Fatalf("error = %v", err)
 			}
 		})
@@ -160,12 +140,16 @@ func TestStartRejectsLegacyOrUnmanagedRevisionWithoutShutdown(t *testing.T) {
 	for _, revision := range []string{"", "old-revision", hybrid.HelperRevision} {
 		t.Run(revision, func(t *testing.T) {
 			home(t, true)
-			ollamaFixture(t, false)
 			if !server(t, "127.0.0.1:11435", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.URL.Path != "/health" {
 					t.Errorf("must not control unknown listener: %s %s", r.Method, r.URL)
 				}
-				json.NewEncoder(w).Encode(map[string]any{"model": hybrid.RerankerModel, "ready": true, "revision": revision})
+				json.NewEncoder(w).Encode(map[string]any{
+					"model":           hybrid.RerankerModel,
+					"embedding_model": hybrid.EmbeddingModel,
+					"ready":           true,
+					"revision":        revision,
+				})
 			})) {
 				t.Skip("11435 occupied")
 			}
@@ -178,7 +162,6 @@ func TestStartRejectsLegacyOrUnmanagedRevisionWithoutShutdown(t *testing.T) {
 
 func TestStartDoesNotReplaceUnresponsiveListener(t *testing.T) {
 	root := home(t, true)
-	ollamaFixture(t, false)
 	if !server(t, "127.0.0.1:11435", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() })) {
 		t.Skip("11435 occupied")
 	}
@@ -202,12 +185,11 @@ func TestStartRefusesMismatchAndEnsureUpgradesAuthenticatedHelperOnce(t *testing
 		t.Skip("Python 3 unavailable")
 	}
 	root := home(t, true)
-	ollamaFixture(t, true)
 	const secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	if err := os.WriteFile(filepath.Join(root, "helper.secret"), []byte(secret), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(hybrid.RerankerModel), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(readyMarker), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "venv", "bin"), 0700); err != nil {
@@ -215,7 +197,9 @@ func TestStartRefusesMismatchAndEnsureUpgradesAuthenticatedHelperOnce(t *testing
 	}
 	// Run the actual embedded helper/server, replacing only expensive model
 	// loading. The interpreter still receives the real offline --serve argv.
-	wrapper := "import sys; source=sys.argv[1]; assert source.count('Handler.scorer = staticmethod(load_scorer(cache))') == 1, 'model stub target changed'; sys.argv=sys.argv[1:]; exec(source.replace('Handler.scorer = staticmethod(load_scorer(cache))', 'Handler.scorer = staticmethod(lambda q, docs: [])'), {'__name__': '__main__'})"
+	target := "rt = ModelRuntime(cache)\n        Handler.scorer = staticmethod(rt.score)\n        Handler.embedder = staticmethod(rt.embed)"
+	replacement := "Handler.scorer = staticmethod(lambda q, docs: [])\n        Handler.embedder = staticmethod(lambda texts, kind='document': [[1.0] for _ in texts])"
+	wrapper := "import sys; source=sys.argv[1]; target=" + strconv.Quote(target) + "; assert source.count(target) == 1, 'model stub target changed'; sys.argv=sys.argv[1:]; exec(source.replace(target, " + strconv.Quote(replacement) + "), {'__name__': '__main__'})"
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\"\n# Mock pip and download; execute only the model-stubbed server.\nif [ \"$4\" != --serve ]; then exit 0; fi\nexec " + strconv.Quote(python) + " -u -c " + strconv.Quote(wrapper) + " \"$3\" \"$4\" \"$5\"\n"
 	if err := os.WriteFile(filepath.Join(root, "venv", "bin", "python"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -229,7 +213,13 @@ func TestStartRefusesMismatchAndEnsureUpgradesAuthenticatedHelperOnce(t *testing
 	s := &http.Server{ReadHeaderTimeout: time.Second}
 	s.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/health" {
-			json.NewEncoder(w).Encode(map[string]any{"model": hybrid.RerankerModel, "ready": true, "revision": "old", "proof": sign("health:" + r.Header.Get("X-KH-Challenge") + ":old")})
+			json.NewEncoder(w).Encode(map[string]any{
+				"model":           hybrid.RerankerModel,
+				"embedding_model": hybrid.EmbeddingModel,
+				"ready":           true,
+				"revision":        "old",
+				"proof":           sign("health:" + r.Header.Get("X-KH-Challenge") + ":old"),
+			})
 			return
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/shutdown" || r.Header.Get("Authorization") != "Bearer "+sign("shutdown:"+r.Header.Get("X-KH-Challenge")+":old") {
@@ -324,7 +314,6 @@ func TestStartRefusesMismatchAndEnsureUpgradesAuthenticatedHelperOnce(t *testing
 
 func TestStartCachedOnlyAndProtectedLogs(t *testing.T) {
 	root := home(t, true)
-	ollamaFixture(t, false)
 	// Reserve/check the port before testing a failing fake detached process.
 	ln, err := net.Listen("tcp", "127.0.0.1:11435")
 	if err != nil {
@@ -334,11 +323,11 @@ func TestStartCachedOnlyAndProtectedLogs(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "venv", "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\"\nprintf 'OFFLINE=%s/%s\\n' \"$HF_HUB_OFFLINE\" \"$TRANSFORMERS_OFFLINE\"\nexit 7\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\"\nprintf 'OFFLINE=%s\\n' \"$HF_HUB_OFFLINE\"\nexit 7\n"
 	if err := os.WriteFile(filepath.Join(root, "venv", "bin", "python"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(hybrid.RerankerModel), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(readyMarker), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -351,7 +340,7 @@ func TestStartCachedOnlyAndProtectedLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "\n--serve\n") || !strings.Contains(string(b), "OFFLINE=1/1") {
+	if !strings.Contains(string(b), "\n--serve\n") || !strings.Contains(string(b), "OFFLINE=1") {
 		t.Fatalf("unexpected startup command log: %s", b)
 	}
 	// The embedded helper text itself mentions download; only actual argv must use --serve.
@@ -370,7 +359,6 @@ func TestStartDetachedServiceSurvivesCallerContext(t *testing.T) {
 		t.Skip("Python 3 unavailable")
 	}
 	root := home(t, true)
-	ollamaFixture(t, false)
 	ln, err := net.Listen("tcp", "127.0.0.1:11435")
 	if err != nil {
 		t.Skip("11435 occupied")
@@ -388,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         revision = os.environ["KH_RERANKER_REVISION"]
         proof = hmac.new(os.environ["KH_RERANKER_SECRET"].encode(), ("health:" + self.headers.get("X-KH-Challenge", "") + ":" + revision).encode(), hashlib.sha256).hexdigest()
-        body = json.dumps({"model": "Qwen/Qwen3-Reranker-0.6B", "ready": True, "revision": revision, "proof": proof}).encode()
+        body = json.dumps({"model": ` + strconv.Quote(hybrid.RerankerModel) + `, "embedding_model": ` + strconv.Quote(hybrid.EmbeddingModel) + `, "ready": True, "revision": revision, "proof": proof}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -399,7 +387,7 @@ HTTPServer(("127.0.0.1", 11435), Handler).serve_forever()
 	if err := os.WriteFile(filepath.Join(root, "venv", "bin", "python"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(hybrid.RerankerModel), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(readyMarker), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -443,7 +431,6 @@ HTTPServer(("127.0.0.1", 11435), Handler).serve_forever()
 
 func TestStartCancellationKillsColdProcess(t *testing.T) {
 	root := home(t, true)
-	ollamaFixture(t, false)
 	ln, err := net.Listen("tcp", "127.0.0.1:11435")
 	if err != nil {
 		t.Skip("11435 occupied")
@@ -456,7 +443,7 @@ func TestStartCancellationKillsColdProcess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "venv", "bin", "python"), []byte("#!/bin/sh\necho $$\nexec sleep 10\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(hybrid.RerankerModel), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "ready"), []byte(readyMarker), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -497,8 +484,7 @@ func TestStartCancellationKillsColdProcess(t *testing.T) {
 
 func TestEnsureWithMockDependencies(t *testing.T) {
 	root := home(t, true)
-	ollamaFixture(t, true)
-	rerankerFixture(t, hybrid.RerankerModel)
+	helperFixture(t, hybrid.RerankerModel, hybrid.EmbeddingModel)
 	bin := t.TempDir()
 	// Fake python creates the private interpreter; both pip/model commands merely
 	// record their argv. No installation or network access occurs in this fixture.
@@ -515,13 +501,16 @@ func TestEnsureWithMockDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "\ninstall\n") || !strings.Contains(string(b), "\n--download\n") {
-		t.Fatalf("missing explicit setup steps: %s", b)
+	for _, want := range []string{"\ninstall\n", "onnxruntime>=1.20,<2", "tokenizers>=0.20,<1", "numpy>=1.26,<3", "huggingface-hub>=0.25", "\n--download\n"} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("missing explicit setup step %q: %s", want, b)
+		}
 	}
-	if !strings.Contains(strings.Join(progress, "\n"), "50%") {
-		t.Fatalf("missing pull progress: %v", progress)
+	joined := strings.Join(progress, "\n")
+	if !strings.Contains(joined, hybrid.EmbeddingModel) || !strings.Contains(joined, hybrid.RerankerModel) {
+		t.Fatalf("missing model download progress: %v", progress)
 	}
-	if b, err := os.ReadFile(filepath.Join(root, "ready")); err != nil || string(b) != hybrid.RerankerModel {
+	if b, err := os.ReadFile(filepath.Join(root, "ready")); err != nil || string(b) != readyMarker {
 		t.Fatalf("ready marker %q: %v", b, err)
 	}
 	info, err := os.Stat(root)

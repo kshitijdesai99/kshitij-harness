@@ -344,7 +344,12 @@ func configureMemory(s *memory.Store, cfg config.Config, notice func(string)) er
 	if err != nil {
 		return err
 	}
-	e, err := memory.NewOllamaEmbedder(or(cfg.MemoryEmbeddingURL, hybrid.EmbeddingEndpoint+"/api/embed"), or(cfg.MemoryEmbeddingModel, hybrid.EmbeddingModel))
+	var e memory.Embedder
+	if cfg.MemoryEmbeddingURL == "" && cfg.MemoryEmbeddingModel == "" {
+		e, err = memory.NewRevisionedHTTPEmbedder(hybrid.EmbeddingEndpoint, hybrid.EmbeddingModel, hybrid.HelperRevision)
+	} else {
+		e, err = memory.NewOllamaEmbedder(or(cfg.MemoryEmbeddingURL, "http://127.0.0.1:11434/api/embed"), or(cfg.MemoryEmbeddingModel, hybrid.EmbeddingModel))
+	}
 	if err != nil {
 		return err
 	}
@@ -377,10 +382,8 @@ func (c *chat) memoryNotice(message string) {
 }
 
 func startMemory(ctx context.Context, s *memory.Store, cfg config.Config, notice func(string)) bool {
-	managedEmbedding := cfg.MemoryEmbeddingURL == "" || cfg.MemoryEmbeddingURL == hybrid.EmbeddingEndpoint+"/api/embed"
+	managedEmbedding := cfg.MemoryEmbeddingURL == "" && cfg.MemoryEmbeddingModel == ""
 	managedReranker := cfg.MemoryRerankerURL == "" || cfg.MemoryRerankerURL == hybrid.DefaultEndpoint
-	// Mixed/custom endpoints are externally managed: do not require unrelated
-	// local services or caches to use a healthy configured pipeline.
 	if cfg.HybridMemory() && managedEmbedding && managedReranker {
 		startup, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err := hybrid.Start(startup)

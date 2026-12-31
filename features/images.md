@@ -1,6 +1,6 @@
 # Images (visual input and native generation)
 
-Let the model inspect actual local image contents and generate or edit images natively through the active provider.
+Ask the model to inspect a screenshot, generate an image or edit an existing one. The available tools depend on the provider.
 
 Introduced **2026-09-30** · commit `c344a45`.
 
@@ -8,15 +8,19 @@ Introduced **2026-09-30** · commit `c344a45`.
 
 ### Visual input (`view_image` and attachments)
 
-Attach a local file for the next message with `/image PATH`, use `/image` for the macOS clipboard, paste/upload images directly in `kh ui`, or let the model inspect a file with the direct first-class `view_image` tool, which sends actual image contents to the active model. Local PNG, JPEG, WebP, and GIF files up to 10 MB are supported. `view_image` accepts repository-relative, absolute, and `~/` paths, including files outside the project subject to OS read permissions; it does not read URLs or the clipboard. Clipboard capture requires Swift on macOS. Image input does not itself verify the model's interpretation.
+With Codex, use `/image PATH` to attach a file to your next message or paste an image into the [Web UI](web-ui.md). On macOS, `/image` reads the clipboard using Swift.
+
+The `view_image` tool reads local PNG, JPEG, WebP and GIF files up to 10 MB. It accepts repository-relative paths, absolute paths and `~/` paths. It can read files outside the project when operating system permissions allow. URLs and clipboard input are unsupported.
 
 ### Native provider image generation (`generate_image`)
 
-`generate_image` is exposed as a direct first-class tool so managers and workers can generate or edit images on turn 1 without discovery round-trips or hand-coded SVG/procedural fallbacks.
+**OpenAI Codex.** Managers and workers can call `generate_image` directly. Codex makes a separate request to the Responses API so large image payloads stay out of the conversation history. Use `input_images` for edits. Optional settings include `size`, `quality`, `background` and `output_format` (`png`, `jpeg` or `webp`).
 
-- **OpenAI / Codex**: Invokes the native Codex Responses API `{"type": "image_generation"}` tool in a dedicated stateless request (keeping large base64 payloads out of conversation history), supporting optional `size`, `quality`, `background`, `output_format` (`png`, `jpeg`, `webp`), and `input_images` for native image editing.
-- **Antigravity (`agy`)**: Uses Antigravity's built-in native image generation capability during turns.
-- **Workspace outputs & immediate verification**: `generate_image` writes atomically to the requested path in the current working directory (defaulting to `./generated-<timestamp>.<format>`) and returns the rendered image directly in `Result.Images`, allowing immediate visual verification without an extra `view_image` turn. Markdown image links (e.g. `![description](./cat.png)`) render inline in the [Web UI](web-ui.md).
+The tool saves the image atomically to the requested path and returns it in `Result.Images` for inspection. By default it writes `./generated-<timestamp>.<format>` in the working directory.
+
+**Google Antigravity.** The local [`agy` command](../internal/provider/antigravity/client.go) handles generation through its own built-in tools.
+
+The [Web UI](web-ui.md) displays images linked in Markdown, such as `![description](./cat.png)`.
 
 ## Evolution
 
@@ -25,7 +29,7 @@ Attach a local file for the next message with `/image PATH`, use `/image` for th
 | 2026-09-30 | Added interactive image and clipboard attachments. | `c344a45` |
 | 2026-09-30 | Simplified image encoding return values. | `1205bdd` |
 | 2026-10-17 | Added model-invoked local image viewing. | `8c523b0` |
-| 2026-12-22 | Promoted `view_image` to direct core tools and added native provider `generate_image` (with image editing via `input_images`, workspace output, and immediate visual verification). | Current change |
+| 2026-12-22 | Promoted `view_image` to direct core tools and added native provider `generate_image` (with image editing via `input_images`, workspace output, and immediate visual verification). | `cc1bfbc` |
 
 ## Inspect
 

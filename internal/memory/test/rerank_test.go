@@ -68,7 +68,7 @@ func TestRerankOverridesFusionAndRecencyOnlyBreaksTies(t *testing.T) {
 		}
 		scores := make([]float64, len(notes))
 		for i, n := range notes {
-			scores[i] = .4
+			scores[i] = .5
 			if n.ID == old.ID {
 				scores[i] = .9
 			}
@@ -482,7 +482,7 @@ func TestRerankRecallReservesKindsBeforeCandidateCap(t *testing.T) {
 			scores[i] = .9
 			if n.ID == gotcha.ID {
 				gotchaScored = true
-				scores[i] = .1
+				scores[i] = .5
 			}
 		}
 		return scores, nil

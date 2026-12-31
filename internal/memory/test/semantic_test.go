@@ -352,3 +352,38 @@ func TestSemanticCancellationAndReplacementDuringEmbedding(t *testing.T) {
 		t.Fatal("retrieval did not finish")
 	}
 }
+
+type fakeQueryEmbedder struct {
+	fakeEmbedder
+	mu      sync.Mutex
+	queries []string
+}
+
+func (f *fakeQueryEmbedder) EmbedQuery(ctx context.Context, query string) ([]float32, error) {
+	f.mu.Lock()
+	f.queries = append(f.queries, query)
+	f.mu.Unlock()
+	return []float32{1, 0}, nil
+}
+
+func TestSemanticUsesQueryEmbedderForQueriesAndEmbedForNotes(t *testing.T) {
+	s := open(t)
+	car := add(t, s, memory.Note{Kind: "instruction", Key: "transport", Text: "Choose an automobile."})
+	f := &fakeQueryEmbedder{fakeEmbedder: fakeEmbedder{model: "asymmetric-model"}}
+	configureSemantic(t, s, f)
+
+	notes := semanticSearch(t, s, "car")
+	if len(notes) != 1 || notes[0].ID != car.ID {
+		t.Fatalf("asymmetric search result: %+v", notes)
+	}
+	f.mu.Lock()
+	queries := append([]string(nil), f.queries...)
+	f.mu.Unlock()
+	if len(queries) != 1 || queries[0] != "car" {
+		t.Fatalf("EmbedQuery calls = %v; want [car]", queries)
+	}
+	docCalls := f.inputs()
+	if len(docCalls) != 1 || len(docCalls[0]) != 1 || !strings.Contains(docCalls[0][0], "automobile") {
+		t.Fatalf("Embed calls = %v; want only document note", docCalls)
+	}
+}

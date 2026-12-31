@@ -91,7 +91,7 @@ func TestRerankRejectsWeakMatchesBeforeQuotasAndSeen(t *testing.T) {
 	boundary := add(t, s, memory.Note{Kind: "instruction", Key: "boundary", Text: "car boundary"})
 	operational := add(t, s, memory.Note{Kind: "instruction", Key: "operational", Text: "car operational"})
 	zero := add(t, s, memory.Note{Kind: "gotcha", Key: "zero", Text: "car zero"})
-	scores := map[int64]float64{weak.ID: .019999, boundary.ID: .02, operational.ID: .021125, zero.ID: 0}
+	scores := map[int64]float64{weak.ID: .349999, boundary.ID: .35, operational.ID: .40, zero.ID: 0}
 	configureRerank(t, s, &fakeReranker{fn: func(_ context.Context, _ string, notes []memory.Note) ([]float64, error) {
 		out := make([]float64, len(notes))
 		for i, n := range notes {
@@ -102,11 +102,11 @@ func TestRerankRejectsWeakMatchesBeforeQuotasAndSeen(t *testing.T) {
 	seen := map[int64]bool{}
 	b := memory.Budget{TopInstructions: 5, TopGotchas: 5, TotalChars: 4000}
 	text, trace, err := s.RecallWithTrace(context.Background(), repo, "car", seen, b)
-	if err != nil || !reflect.DeepEqual(trace.LoadedIDs, []int64{operational.ID, boundary.ID}) || seen[weak.ID] || seen[zero.ID] || len(trace.Search.RejectedIDs) != 2 || len(trace.Search.RerankScores) != 4 || trace.Search.RelevanceCutoff != .02 {
+	if err != nil || !reflect.DeepEqual(trace.LoadedIDs, []int64{operational.ID, boundary.ID}) || seen[weak.ID] || seen[zero.ID] || len(trace.Search.RejectedIDs) != 2 || len(trace.Search.RerankScores) != 4 || trace.Search.RelevanceCutoff != .35 {
 		t.Fatalf("relevance: %q %+v %v", text, trace, err)
 	}
 	diagnostic := trace.Diagnostic(err)
-	if !strings.Contains(diagnostic, "rejected (<0.02)") || !strings.Contains(diagnostic, "scores:") {
+	if !strings.Contains(diagnostic, "rejected (<0.35)") || !strings.Contains(diagnostic, "scores:") {
 		t.Fatal(diagnostic)
 	}
 	// A later query may make an initially rejected note relevant: do not mark it seen.
@@ -130,7 +130,7 @@ func TestRerankRelativeTailPreservesMultipleTopics(t *testing.T) {
 	top := add(t, s, memory.Note{Kind: "fact", Key: "audio", Text: "car audio"})
 	second := add(t, s, memory.Note{Kind: "instruction", Key: "summary-policy", Text: "car summary"})
 	weak := add(t, s, memory.Note{Kind: "instruction", Key: "weak", Text: "car weak"})
-	scores := map[int64]float64{top.ID: .9, second.ID: .2, weak.ID: .08}
+	scores := map[int64]float64{top.ID: .9, second.ID: .5, weak.ID: .4}
 	configureRerank(t, s, &fakeReranker{fn: func(_ context.Context, _ string, notes []memory.Note) ([]float64, error) {
 		out := make([]float64, len(notes))
 		for i, n := range notes {
@@ -139,7 +139,7 @@ func TestRerankRelativeTailPreservesMultipleTopics(t *testing.T) {
 		return out, nil
 	}})
 	_, trace, err := s.RecallWithTrace(context.Background(), repo, "car", nil, memory.Budget{TopInstructions: 5, TopKnowledge: 5})
-	if err != nil || !reflect.DeepEqual(trace.LoadedIDs, []int64{top.ID, second.ID}) || !reflect.DeepEqual(trace.Search.RejectedIDs, []int64{weak.ID}) || trace.Search.RelevanceCutoff != scores[top.ID]*.1 {
+	if err != nil || !reflect.DeepEqual(trace.LoadedIDs, []int64{top.ID, second.ID}) || !reflect.DeepEqual(trace.Search.RejectedIDs, []int64{weak.ID}) || trace.Search.RelevanceCutoff != scores[top.ID]*.5 {
 		t.Fatalf("relative tail: %+v %v", trace, err)
 	}
 }
@@ -157,7 +157,7 @@ func TestRerankIneligibleTopScoreCannotSuppressLiveRequestedNotes(t *testing.T) 
 			configureRerank(t, s, &fakeReranker{fn: func(ctx context.Context, _ string, notes []memory.Note) ([]float64, error) {
 				out := make([]float64, len(notes))
 				for i, n := range notes {
-					out[i] = .04
+					out[i] = .40
 					if n.ID == high.ID {
 						out[i] = .99
 					}
@@ -170,7 +170,7 @@ func TestRerankIneligibleTopScoreCannotSuppressLiveRequestedNotes(t *testing.T) 
 				return out, nil
 			}})
 			_, trace, err := s.RecallWithTrace(context.Background(), repo, "car", nil, memory.Budget{TopInstructions: 1})
-			if err != nil || !reflect.DeepEqual(trace.LoadedIDs, []int64{policy.ID}) || trace.Search.RelevanceCutoff != .02 || len(trace.Search.RejectedIDs) != 0 {
+			if err != nil || !reflect.DeepEqual(trace.LoadedIDs, []int64{policy.ID}) || trace.Search.RelevanceCutoff != .35 || len(trace.Search.RejectedIDs) != 0 {
 				t.Fatalf("eligible top: %+v %v", trace, err)
 			}
 		})
@@ -189,7 +189,7 @@ func TestRecallDoesNotSkipShortTopicsOrMixedGreetings(t *testing.T) {
 				}
 				return out, nil
 			}})
-			if err := s.ConfigureReranker(&fakeReranker{fn: func(context.Context, string, []memory.Note) ([]float64, error) { return []float64{.03}, nil }}, nil); err != nil {
+			if err := s.ConfigureReranker(&fakeReranker{fn: func(context.Context, string, []memory.Note) ([]float64, error) { return []float64{.5}, nil }}, nil); err != nil {
 				t.Fatal(err)
 			}
 			_, trace, err := s.RecallWithTrace(context.Background(), repo, q, nil, memory.Budget{TopKnowledge: 1})

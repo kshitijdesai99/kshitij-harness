@@ -21,6 +21,25 @@ import (
 
 const maxArchiveEvent = 32 << 20
 
+// TurnStatsRecord captures per-turn token, latency, and context telemetry
+// persisted in the session JSONL archive under type "turn_stats".
+type TurnStatsRecord struct {
+	Timestamp     time.Time `json:"timestamp,omitempty"`
+	Provider      string    `json:"provider,omitempty"`
+	Model         string    `json:"model,omitempty"`
+	Effort        string    `json:"effort,omitempty"`
+	InTokens      int       `json:"in_tokens,omitempty"`
+	CachedTokens  int       `json:"cached_tokens,omitempty"`
+	OutTokens     int       `json:"out_tokens,omitempty"`
+	ThinkTokens   int       `json:"think_tokens,omitempty"`
+	ContextTokens int       `json:"context_tokens,omitempty"`
+	WindowTokens  int       `json:"window_tokens,omitempty"`
+	TTFTMs        int64     `json:"ttft_ms,omitempty"`
+	ElapsedMs     int64     `json:"elapsed_ms,omitempty"`
+	Attempts      int       `json:"attempts,omitempty"`
+	Completed     int       `json:"completed,omitempty"`
+}
+
 // ArchiveRecord is one independently identified receipt-time event. Provider
 // snapshots remain the only resume source; archives are never model input.
 type ArchiveRecord struct {
@@ -29,8 +48,9 @@ type ArchiveRecord struct {
 	Timestamp time.Time `json:"timestamp"`
 	SessionID string    `json:"session_id"`
 	provider.Event
-	Origin          string `json:"origin,omitempty"`
-	ParentSessionID string `json:"parent_session_id,omitempty"`
+	Origin          string           `json:"origin,omitempty"`
+	ParentSessionID string           `json:"parent_session_id,omitempty"`
+	TurnStats       *TurnStatsRecord `json:"turn_stats,omitempty"`
 }
 
 type Archive struct {
@@ -150,6 +170,17 @@ func scrubArchiveValue(v any) any {
 // A failure latches so a later successful call cannot hide archive loss.
 func (a *Archive) Append(record ArchiveRecord) error {
 	return a.AppendBatch([]ArchiveRecord{record})
+}
+
+// AppendTurnStats persists one turn's token and latency telemetry to the archive.
+func (a *Archive) AppendTurnStats(stats TurnStatsRecord) error {
+	if a == nil {
+		return nil
+	}
+	return a.Append(ArchiveRecord{
+		Event:     provider.Event{Type: "turn_stats"},
+		TurnStats: &stats,
+	})
 }
 
 // AppendBatch writes multiple records under one lock and syncs once at the end

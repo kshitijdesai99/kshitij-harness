@@ -92,11 +92,13 @@ type chat struct {
 	forkEffort        string
 	onTurnEvent       func(provider.Event)
 	onTurnStats       func(provider.Stats, time.Duration)
-	onMemoryRecall    func(bytes int, summary, diagnostic string)
+	onMemoryRecall    func(bytes int, summary, diagnostic string, trace memory.RecallTrace, elapsed time.Duration)
 	noSignalCancel    bool
 
 	lastMemoryDiagnostic string // last retrieval only; no query or note bodies
 	lastMemoryBytes      int
+	lastMemoryTrace      *memory.RecallTrace
+	lastMemoryElapsedMs  int64
 }
 
 func (c *chat) turn(ctx context.Context, msg string) error {
@@ -190,6 +192,9 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			retrievalStart := time.Now()
 			relevant, trace, err := c.memory.RecallWithTrace(ctx, c.repo, query, seen, c.budget)
 			elapsed := time.Since(retrievalStart).Round(time.Millisecond)
+			traceCopy := trace
+			c.lastMemoryTrace = &traceCopy
+			c.lastMemoryElapsedMs = elapsed.Milliseconds()
 			c.lastMemoryDiagnostic = fmt.Sprintf("%s (%s)", trace.Diagnostic(err), elapsed)
 			summaryText := fmt.Sprintf("%s (%s)", trace.Summary(err), elapsed)
 			if err != nil {
@@ -198,7 +203,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			}
 			c.lastMemoryBytes = len(relevant)
 			if c.onMemoryRecall != nil {
-				c.onMemoryRecall(len(relevant), summaryText, c.lastMemoryDiagnostic)
+				c.onMemoryRecall(len(relevant), summaryText, c.lastMemoryDiagnostic, trace, elapsed)
 			} else {
 				c.ui.Notice(summaryText)
 			}

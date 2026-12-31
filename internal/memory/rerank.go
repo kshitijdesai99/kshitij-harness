@@ -70,9 +70,16 @@ func (s *Store) ProbeHybrid(ctx context.Context) error {
 		return fmt.Errorf("hybrid retrieval requires embeddings and a reranker")
 	}
 	const query = "Find relevant saved project instructions."
-	vectors, err := e.embedder.Embed(ctx, []string{query})
-	if err != nil || len(vectors) != 1 || !validVector(vectors[0], 0) {
-		return fmt.Errorf("hybrid embedding probe failed")
+	if qe, ok := e.embedder.(QueryEmbedder); ok {
+		vector, err := qe.EmbedQuery(ctx, query)
+		if err != nil || !validVector(vector, 0) {
+			return fmt.Errorf("hybrid embedding probe failed")
+		}
+	} else {
+		vectors, err := e.embedder.Embed(ctx, []string{query})
+		if err != nil || len(vectors) != 1 || !validVector(vectors[0], 0) {
+			return fmt.Errorf("hybrid embedding probe failed")
+		}
 	}
 	scores, err := r.model.Rerank(ctx, query, []Note{{Kind: "instruction", Key: "testing", Text: "Keep project tests in test folders."}})
 	if err != nil || !validScores(scores, 1) {
@@ -94,12 +101,12 @@ func validScores(scores []float64, count int) bool {
 }
 
 // These are conservative selection heuristics, not calibrated probabilities.
-// Local Qwen evaluation retained task constraints near .021 while rejecting
-// unrelated topics. The relative floor removes weak tails behind strong matches
-// without forcing top-one selection for multi-topic requests.
+// GTE multilingual INT8 sigmoid scores place unrelated memories near 0.035-0.31
+// and relevant memories near 0.39-0.96. The relative floor removes weak tails
+// behind strong matches without forcing top-one selection for multi-topic requests.
 const (
-	minRerankRelevance = 0.02
-	minRerankFraction  = 0.1
+	minRerankRelevance = 0.35
+	minRerankFraction  = 0.5
 )
 
 // Covers the managed service's 16s queue + 8s inference, plus HTTP overhead.

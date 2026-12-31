@@ -1,37 +1,42 @@
 # Web UI
 
-Embedded single-binary local browser workspace for kh, with tmux-free headless workers, multi-provider switching, session management, and dedicated Memory, Stats, and Config views.
+Run `kh ui` to open a local browser workspace. You can switch providers, review worker sessions and manage saved knowledge without installing tmux.
 
-Introduced **2026-12-22**.
+Introduced **2026-12-22** · commit `cc1bfbc`.
 
 ![kh Web UI with nested worker delegation and inline image rendering](../web-ui.jpg)
 
 ## Current behavior
 
-Run `kh ui` to start a loopback HTTP + SSE server (default `http://127.0.0.1:4820`, falling back to an ephemeral loopback port) serving the embedded React + Vite frontend from `internal/webui/dist/`.
+The browser opens at `http://127.0.0.1:4820` by default. If the port is busy, kh picks another local port and prints the address in the terminal. Use `kh ui -no-open` to start the server without opening a browser.
 
-- **Single-binary delivery**: Frontend assets are compiled into `internal/webui/dist/` and embedded directly into the `kh` binary via `//go:embed`.
-- **Multi-provider & live catalogs**: Switch between **OpenAI (Codex)** and **Antigravity (`agy`)** in place without starting a new session; prior conversation context is carried over automatically. Model pickers load live provider catalogs. Reasoning effort is shown as a dropdown for OpenAI and automatically synced from Antigravity effort-suffixed model slugs.
-- **Sessions sidebar**: Browse, search, fork, compact, and delete sessions. Auto-generated titles use `gemini-helium-low` when available. Worker sessions (`role: "subagent"`) nest cleanly under their parent session rather than cluttering top-level sessions, and deleting a parent cleans up its nested child sessions.
-- **Clean chat timeline & reactive delegation**: Startup bootstrap diagnostics and memory traces stay out of the chat timeline (surfaced via a glowing Memory icon when recall is used and the **Stats** page). Delegated workers run headlessly in the background without blocking the manager; when a worker finishes, the harness silently wakes the manager to present the verified outcome while keeping full worker transcripts in the nested sidebar session and **Workers** drawer.
-- **Inline workspace images & files**: Generated images and files saved in the workspace render inline via `/api/file` (restricted to the active workspace and `/tmp`, blocking `.env` and credential paths) with click-to-zoom lightbox support.
-- **Dedicated pages**:
-  - **Memory & Learning**: Browse, search, add, forget, and pin critical memories, plus toggle hybrid retrieval and background learning.
-  - **Stats**: Inspect bootstrap diagnostics, loaded project config, MCP connectors, turn token/timing metrics, and last memory recall trace.
-  - **Config**: View and persist all `~/.kh/config.json` parameters with validation.
-- **Headless workers**: `kh ui` sets `KH_HEADLESS_WORKERS=1` so spawned workers communicate over private Unix domain sockets (`/tmp/kh-w-<uid>-<hash>.sock`) and log to `~/.kh/workers/<id>.log` with zero tmux dependency. The root UI process also runs a headless peer receiver so mid-task `agents send` messages reach the active manager.
+- **Providers.** Switch between OpenAI Codex and Google Antigravity between turns. The new provider receives recent messages and selected tool output from the same session. The model picker loads each provider’s live catalogue. Choose reasoning effort directly for Codex. For Antigravity, kh uses the effort specified in the model name when available.
+- **Sessions.** Search, fork, compact or delete chats in the sidebar. Worker sessions appear under their parent. Deleting the parent also removes its child sessions. kh uses `gemini-helium-low` for automatic titles when available.
+- **Workers.** Continue chatting while workers run. The manager receives a notification when a worker finishes. Open the nested session or the **Workers** drawer to review its work.
+- **Files.** View workspace images inline and click to enlarge them. The `/api/file` endpoint restricts access as described [below](#security).
+- **Memory & Learning.** Search, add, forget or pin critical notes. You can also enable hybrid retrieval and background learning. The Memory icon indicates when kh used recall.
+- **Stats.** Monitor live telemetry refreshed over SSE: last turn and context fill, cumulative session and workspace analytics, recent turns, knowledge store and hybrid ONNX retrieval health, tool call leaderboard, worker capacity and phase timings, bootstrap prompt budget, provider catalogs, MCP connectors, and project configuration.
+- **Config.** Review and save settings in `~/.kh/config.json`. kh validates changes before saving.
+
+### How it runs
+
+Vite builds the React frontend into `internal/webui/dist/`. Go embeds those assets in the kh binary with `//go:embed`. The local server streams updates through server-sent events.
+
+`kh ui` watches its own executable directory through OS file events (`kqueue` on macOS, `inotify` on Linux). When a new binary lands, the server waits until the active turn is idle, frees its listening address, and execs the new binary on the same address and session with `--no-open` and `KH_AUTO_REBUILD=0`. Connected browsers compare `build_id` on SSE `state` reconnect and reload automatically. Set `KH_UI_AUTO_RELOAD=0` to disable automatic restarts.
+
+`kh ui` sets `KH_HEADLESS_WORKERS=1`. [Background workers](native-agents.md) communicate over private Unix sockets (`/tmp/kh-w-<uid>-<hash>.sock`) and write logs to `~/.kh/workers/<id>.log`. The main process receives `agents send` messages while a task is running.
 
 ## Security
 
-- Binds strictly to loopback (`127.0.0.1`).
+- The server listens on loopback (`127.0.0.1`) by default. Keep this default for local use. The `-addr` flag overrides the listening address.
 - Mutating HTTP endpoints enforce same-origin checks against `Origin` / `Sec-Fetch-Site`.
-- `/api/file` resolves symlinks and confines reads to the workspace root and `/tmp`, rejecting `.env*` files.
+- `/api/file` resolves symlinks and confines reads to the workspace, the system temporary directory and `/tmp`. It rejects `.env` and `.env.*` files.
 
 ## Evolution
 
 | Date | Change | Commit |
 |---|---|---|
-| 2026-12-22 | Added embedded Web UI (`kh ui`), tmux-free headless workers, Antigravity + OpenAI live model catalogs, nested worker sessions, async `delegate` wakeup, dedicated Memory/Stats/Config pages, and inline workspace image serving. | Current change |
+| 2026-12-22 | Added embedded Web UI (`kh ui`), tmux-free headless workers, Antigravity + OpenAI live model catalogs, nested worker sessions, async `delegate` wakeup, dedicated Memory/Stats/Config pages, and inline workspace image serving. | `cc1bfbc` |
 
 ## Inspect
 

@@ -285,3 +285,39 @@ func TestContextBudget(t *testing.T) {
 		t.Fatalf("oversized binding guidance must fail explicitly: %v", err)
 	}
 }
+
+func TestCommandSkillFrontmatterWarnings(t *testing.T) {
+	t.Run("descriptive only emits no warning", func(t *testing.T) {
+		_, root := fixture(t)
+		write(t, root, ".claude/skills/clean/SKILL.md", "---\n# comment\nname: clean\ndescription: >\n  Descriptive skill with nested: colon\n---\n# Clean\nBody.\n")
+		write(t, root, ".claude/commands/brief.md", "---\nname: brief\ndescription: Short summary\n---\nBody.\n")
+		c := load(t, root)
+		for _, w := range c.Warnings {
+			if strings.Contains(w, "frontmatter") {
+				t.Fatalf("unexpected frontmatter warning for descriptive-only frontmatter: %s", w)
+			}
+		}
+	})
+
+	t.Run("unsupported keys emit warning", func(t *testing.T) {
+		_, root := fixture(t)
+		write(t, root, ".claude/skills/restricted/SKILL.md", "---\nname: restricted\ndescription: Runs tools\nallowed-tools: Bash\nmodel: sonnet\nhooks: pre\n---\nBody.\n")
+		c := load(t, root)
+		warnings := strings.Join(c.Warnings, "\n")
+		for _, want := range []string{"frontmatter", "allowed-tools", "model", "hooks"} {
+			if !strings.Contains(warnings, want) {
+				t.Fatalf("expected warning containing %q, got: %s", want, warnings)
+			}
+		}
+	})
+
+	t.Run("malformed frontmatter emits warning", func(t *testing.T) {
+		_, root := fixture(t)
+		write(t, root, ".claude/commands/broken.md", "---\nname: broken\ndescription: Missing closing fence\nBody.\n")
+		c := load(t, root)
+		warnings := strings.Join(c.Warnings, "\n")
+		if !strings.Contains(warnings, "malformed") || !strings.Contains(warnings, "frontmatter") {
+			t.Fatalf("expected malformed frontmatter warning, got: %s", warnings)
+		}
+	})
+}
