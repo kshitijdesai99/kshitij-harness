@@ -19,6 +19,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EMBEDDING_MODEL = "onnx-community/harrier-oss-v1-0.6b-ONNX"
 MODEL = "onnx-community/gte-multilingual-reranker-base"
+EMBEDDING_PATTERNS = [
+    "onnx/model_quantized.onnx",
+    "onnx/model_quantized.onnx_data",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "config.json",
+]
+RERANKER_PATTERNS = [
+    "onnx/model_int8.onnx",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "config.json",
+]
 QUERY_INSTRUCTION = (
     "Instruct: Given a user request, retrieve relevant saved memories\nQuery: "
 )
@@ -47,24 +61,12 @@ def download(cache):
     snapshot_download(
         EMBEDDING_MODEL,
         cache_dir=cache,
-        allow_patterns=[
-            "onnx/model_quantized.onnx",
-            "onnx/model_quantized.onnx_data",
-            "tokenizer.json",
-            "tokenizer_config.json",
-            "config.json",
-        ],
+        allow_patterns=EMBEDDING_PATTERNS,
     )
     snapshot_download(
         MODEL,
         cache_dir=cache,
-        allow_patterns=[
-            "onnx/model_int8.onnx",
-            "tokenizer.json",
-            "tokenizer_config.json",
-            "special_tokens_map.json",
-            "config.json",
-        ],
+        allow_patterns=RERANKER_PATTERNS,
     )
 
 
@@ -88,7 +90,10 @@ def _load_role(role, cache):
 
     if role == "embed":
         model_dir = snapshot_download(
-            EMBEDDING_MODEL, cache_dir=cache, local_files_only=True
+            EMBEDDING_MODEL,
+            cache_dir=cache,
+            local_files_only=True,
+            allow_patterns=EMBEDDING_PATTERNS,
         )
         model_path = os.path.join(model_dir, "onnx", "model_quantized.onnx")
         if not os.path.isfile(model_path):
@@ -102,7 +107,10 @@ def _load_role(role, cache):
         )
     elif role == "rerank":
         model_dir = snapshot_download(
-            MODEL, cache_dir=cache, local_files_only=True
+            MODEL,
+            cache_dir=cache,
+            local_files_only=True,
+            allow_patterns=RERANKER_PATTERNS,
         )
         model_path = os.path.join(model_dir, "onnx", "model_int8.onnx")
         if not os.path.isfile(model_path):

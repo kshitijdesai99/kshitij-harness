@@ -393,10 +393,12 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][0], (runtime.EMBEDDING_MODEL,))
         self.assertEqual(calls[0][1]["cache_dir"], "/private/cache")
+        self.assertEqual(calls[0][1]["allow_patterns"], runtime.EMBEDDING_PATTERNS)
         self.assertIn("onnx/model_quantized.onnx", calls[0][1]["allow_patterns"])
         self.assertIn("onnx/model_quantized.onnx_data", calls[0][1]["allow_patterns"])
         self.assertEqual(calls[1][0], (runtime.MODEL,))
         self.assertEqual(calls[1][1]["cache_dir"], "/private/cache")
+        self.assertEqual(calls[1][1]["allow_patterns"], runtime.RERANKER_PATTERNS)
         self.assertIn("onnx/model_int8.onnx", calls[1][1]["allow_patterns"])
 
     def test_loading_is_offline_and_scores_gte_sigmoid(self):
@@ -424,6 +426,7 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(downloads[0][1], runtime.MODEL)
             self.assertTrue(downloads[0][2]["local_files_only"])
             self.assertEqual(downloads[0][2]["cache_dir"], "/cache")
+            self.assertEqual(downloads[0][2]["allow_patterns"], runtime.RERANKER_PATTERNS)
             self.assertTrue(tokenizer.no_pad)
             self.assertEqual(tokenizer.truncation, {"max_length": runtime.MAX_LENGTH})
             self.assertEqual(len(sessions), 1)
@@ -455,6 +458,7 @@ class ModelTests(unittest.TestCase):
             self.assertEqual(len(downloads), 1)
             self.assertEqual(downloads[0][1], runtime.EMBEDDING_MODEL)
             self.assertTrue(downloads[0][2]["local_files_only"])
+            self.assertEqual(downloads[0][2]["allow_patterns"], runtime.EMBEDDING_PATTERNS)
             batches = [c[1] for c in calls if c[0] == "encode_batch"]
             self.assertEqual(batches[0], [runtime.QUERY_INSTRUCTION + "find tests"])
             self.assertEqual(batches[1], ["doc one", "doc two"])

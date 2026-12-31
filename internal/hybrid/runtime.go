@@ -58,7 +58,7 @@ func Ensure(ctx context.Context, progress func(string)) error {
 		python := filepath.Join(root, "venv", "bin", "python")
 		if _, err := os.Stat(python); err != nil {
 			report("Creating private Python environment")
-			system, err := exec.LookPath("python3")
+			system, err := findPython310(ctx)
 			if err != nil {
 				return errors.New("hybrid setup requires Python 3.10+ with venv support")
 			}
@@ -405,6 +405,39 @@ func detach(cmd *exec.Cmd, path string) (<-chan error, error) {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	return done, nil
+}
+
+func findPython310(ctx context.Context) (string, error) {
+	candidates := []string{
+		"python3",
+		"python3.13",
+		"python3.12",
+		"python3.11",
+		"python3.10",
+		"/opt/homebrew/bin/python3",
+		"/usr/local/bin/python3",
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, name := range []string{"python3.13", "python3.12", "python3.11", "python3.10"} {
+			candidates = append(candidates, filepath.Join(home, ".local", "bin", name))
+		}
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		path, err := exec.LookPath(candidate)
+		if err != nil {
+			continue
+		}
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		cmd := exec.CommandContext(ctx, path, "-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)")
+		if err := cmd.Run(); err == nil {
+			return path, nil
+		}
+	}
+	return "", errors.New("no Python 3.10+ interpreter found")
 }
 
 func pause(ctx context.Context) error {

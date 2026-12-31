@@ -519,6 +519,33 @@ func TestEnsureWithMockDependencies(t *testing.T) {
 	}
 }
 
+func TestEnsureSkipsOldPythonAndFindsPython310(t *testing.T) {
+	root := home(t, true)
+	helperFixture(t, hybrid.RerankerModel, hybrid.EmbeddingModel)
+	bin := t.TempDir()
+	// Simulate macOS /usr/bin/python3 (3.9.6) failing the >= 3.10 check.
+	oldPy := "#!/bin/sh\nif [ \"$1\" = -c ]; then exit 1; fi\nexit 99\n"
+	if err := os.WriteFile(filepath.Join(bin, "python3"), []byte(oldPy), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Provide a 3.10+ candidate under ~/.local/bin/python3.10.
+	localBin := filepath.Join(os.Getenv("HOME"), ".local", "bin")
+	if err := os.MkdirAll(localBin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	goodPy := "#!/bin/sh\nif [ \"$1\" = -c ]; then exit 0; fi\nif [ \"$1\" = -m ] && [ \"$2\" = venv ]; then\n mkdir -p \"$3/bin\"\n cp \"$0\" \"$3/bin/python\"\nelse\n printf '%s\\n' \"$@\"\nfi\n"
+	if err := os.WriteFile(filepath.Join(localBin, "python3.10"), []byte(goodPy), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if err := hybrid.Ensure(context.Background(), nil); err != nil {
+		t.Fatalf("Ensure should fall back to ~/.local/bin/python3.10: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "venv", "bin", "python")); err != nil {
+		t.Fatalf("venv python not created: %v", err)
+	}
+}
+
 func TestPythonHelper(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
