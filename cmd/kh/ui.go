@@ -765,9 +765,18 @@ func (a *webApp) ResolveApproval(ctx context.Context, id string, req webui.Appro
 	return sess.ResolveApproval(id, req)
 }
 
+func catalogCacheTTL(catalogs []provider.ProviderCatalog) time.Duration {
+	for _, cat := range catalogs {
+		if !cat.Available || cat.Error != "" {
+			return 15 * time.Second
+		}
+	}
+	return 5 * time.Minute
+}
+
 func (a *webApp) ListModels(ctx context.Context, refresh bool) []provider.ProviderCatalog {
 	a.catalogMu.Lock()
-	if !refresh && len(a.catalogs) > 0 && time.Since(a.catalogAt) < 5*time.Minute {
+	if !refresh && len(a.catalogs) > 0 && time.Since(a.catalogAt) < catalogCacheTTL(a.catalogs) {
 		out := append([]provider.ProviderCatalog(nil), a.catalogs...)
 		a.catalogMu.Unlock()
 		return out

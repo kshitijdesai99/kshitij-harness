@@ -298,9 +298,8 @@ func TestProjectConfigCLI(t *testing.T) {
 	rootFixtures := func(t *testing.T, cwd string) {
 		t.Helper()
 		for _, dir := range []string{".agents", ".claude"} {
-			// Copy the actual repository fixtures, not a second synthetic definition.
-			if err := os.CopyFS(filepath.Join(cwd, dir), os.DirFS(filepath.Join("../../..", dir))); err != nil {
-				t.Fatalf("copy root fixture %s: %v", dir, err)
+			if err := os.CopyFS(filepath.Join(cwd, dir), os.DirFS(filepath.Join("testdata", "projectconfig", dir))); err != nil {
+				t.Fatalf("copy projectconfig fixture %s: %v", dir, err)
 			}
 		}
 	}

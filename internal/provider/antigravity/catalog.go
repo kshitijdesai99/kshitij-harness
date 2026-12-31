@@ -3,12 +3,15 @@ package antigravity
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"kh/internal/provider"
 )
@@ -57,17 +60,44 @@ func ListModels(ctx context.Context) ([]provider.ModelInfo, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		detail := strings.TrimSpace(stderr.String())
-		if detail == "" {
-			detail = err.Error()
-		}
-		return nil, fmt.Errorf("agy models failed: %s", detail)
+		return nil, FormatModelsError(stderr.String(), ctx.Err(), err)
 	}
 	models := ParseModelsOutput(stdout.String())
 	if len(models) == 0 {
 		return nil, fmt.Errorf("agy models returned no models (check `agy login`)")
 	}
 	return models, nil
+}
+
+func cleanModelsStderr(raw string) string {
+	stripped := ansi.Strip(raw)
+	stripped = strings.ReplaceAll(stripped, "\r", "\n")
+	lines := strings.Split(stripped, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.Contains(line, "Fetching available models...") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+// FormatModelsError formats an `agy models` command failure, stripping ANSI
+// escapes and spinner-only lines from stderr and surfacing timeouts clearly.
+func FormatModelsError(stderr string, ctxErr, runErr error) error {
+	detail := cleanModelsStderr(stderr)
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		if detail != "" {
+			return fmt.Errorf("agy models timed out after 15s: %s", detail)
+		}
+		return fmt.Errorf("agy models timed out after 15s")
+	}
+	if detail == "" && runErr != nil {
+		detail = runErr.Error()
+	}
+	return fmt.Errorf("agy models failed: %s", detail)
 }
 
 // ParseModelsOutput parses `agy models` stdout lines (`<slug>\t<Display Name>`

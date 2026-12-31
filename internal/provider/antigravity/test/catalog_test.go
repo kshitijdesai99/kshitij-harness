@@ -1,6 +1,8 @@
 package test
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -68,5 +70,60 @@ func TestCleanTitle(t *testing.T) {
 	}
 	if got := antigravity.CleanTitle("Title: **Add Session Sidebar!**"); got != "Add Session Sidebar" {
 		t.Fatalf("unexpected cleaned title: %q", got)
+	}
+}
+
+func TestFormatModelsError(t *testing.T) {
+	cases := []struct {
+		name   string
+		stderr string
+		ctxErr error
+		runErr error
+		want   string
+	}{
+		{
+			name:   "timeout with spinner-only stderr",
+			stderr: "\r⠋ Fetching available models...",
+			ctxErr: context.DeadlineExceeded,
+			runErr: errors.New("signal: killed"),
+			want:   "agy models timed out after 15s",
+		},
+		{
+			name:   "timeout with ANSI spinner frames",
+			stderr: "\x1b[?25l\r\x1b[2K⠋ Fetching available models...\r\x1b[2K⠙ Fetching available models...\x1b[?25h",
+			ctxErr: context.DeadlineExceeded,
+			runErr: errors.New("signal: killed"),
+			want:   "agy models timed out after 15s",
+		},
+		{
+			name:   "timeout with real stderr detail",
+			stderr: "\r⠋ Fetching available models...\r\x1b[31mbackend unavailable\x1b[0m\n",
+			ctxErr: context.DeadlineExceeded,
+			runErr: errors.New("signal: killed"),
+			want:   "agy models timed out after 15s: backend unavailable",
+		},
+		{
+			name:   "non-timeout with spinner-only stderr falls back to runErr",
+			stderr: "\r⠋ Fetching available models...",
+			ctxErr: nil,
+			runErr: errors.New("exit status 1"),
+			want:   "agy models failed: exit status 1",
+		},
+		{
+			name:   "non-timeout preserves real stderr auth error",
+			stderr: "\x1b[?25l\r⠋ Fetching available models...\r\x1b[2K\x1b[31mError: not logged in, run `agy login`\x1b[0m\x1b[?25h\n",
+			ctxErr: nil,
+			runErr: errors.New("exit status 1"),
+			want:   "agy models failed: Error: not logged in, run `agy login`",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := antigravity.FormatModelsError(tc.stderr, tc.ctxErr, tc.runErr)
+			if got == nil || got.Error() != tc.want {
+				t.Fatalf("FormatModelsError() = %v, want %q", got, tc.want)
+			}
+		})
 	}
 }
