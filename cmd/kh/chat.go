@@ -170,7 +170,9 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 		// Fence immediately, even if this run is later cancelled or fails.
 		recent = origin.Context(recent)
 		c.recentContext = origin.Context(c.recentContext)
-		c.reloadMemory(ctx)
+		if c.memory != nil {
+			c.reloadMemory(ctx)
+		}
 		currentQuery = query
 		var messageOrigin learn.RunOrigin
 		messageOrigin.Observe(query)
@@ -178,7 +180,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 		if c.learn != nil && actualUser {
 			c.learn.MessageAt(query, recent, time.Now())
 		}
-		if setter, ok := c.model.(provider.MemorySetter); ok {
+		if setter, ok := c.model.(provider.MemorySetter); ok && c.memory != nil {
 			// Includes steering and queued queries, not only the initial prompt.
 			var seen map[int64]bool
 			if reader, ok := c.model.(interface{ SeenMemoryText() []string }); ok {

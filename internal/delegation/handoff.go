@@ -9,14 +9,18 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"kh/internal/browser"
 )
 
 const (
 	HandoffVersion       = 1
 	WorkflowPushVerified = "push_verified"
+	WorkflowBrowser      = "browser"
 	MaxTaskBytes         = 64 * 1024
 	MaxFieldBytes        = 4096
 	MaxListItems         = 32
+	MaxAllowedOrigins    = 16
 	MaxHandoffBytes      = 128 * 1024
 )
 
@@ -42,6 +46,7 @@ type Handoff struct {
 	Verification   Verification `json:"verification"`
 	FoundationID   string       `json:"foundation_id,omitempty"`
 	Workflow       string       `json:"workflow,omitempty"`
+	AllowedOrigins []string     `json:"allowed_origins,omitempty"`
 }
 
 // Validate rejects invalid or oversized handoffs instead of silently truncating.
@@ -94,28 +99,45 @@ func (h Handoff) Validate() error {
 			}
 		}
 	}
+	if len(h.AllowedOrigins) > MaxAllowedOrigins {
+		return fmt.Errorf("allowed_origins exceeds %d items", MaxAllowedOrigins)
+	}
+	for _, origin := range h.AllowedOrigins {
+		if strings.TrimSpace(origin) == "" {
+			return fmt.Errorf("allowed_origins contains empty item")
+		}
+		if err := check("allowed_origins", origin, MaxFieldBytes); err != nil {
+			return err
+		}
+		if _, err := browser.NormalizeOrigin(origin); err != nil {
+			return fmt.Errorf("invalid allowed_origins entry %q: %w", origin, err)
+		}
+	}
 	if total > MaxHandoffBytes {
 		return fmt.Errorf("handoff exceeds %d bytes", MaxHandoffBytes)
 	}
-	if !filepath.IsAbs(h.Directory) || filepath.Clean(h.Directory) != h.Directory {
-		return fmt.Errorf("directory must be absolute and canonical")
-	}
-	canonical, err := filepath.EvalSymlinks(h.Directory)
-	if err != nil {
-		return fmt.Errorf("resolve directory: %w", err)
-	}
-	if canonical != h.Directory {
-		return fmt.Errorf("directory must be canonical (resolved path %q)", canonical)
-	}
-	info, err := os.Stat(h.Directory)
-	if err != nil {
-		return fmt.Errorf("stat directory: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("directory is not a directory")
+	if h.Workflow != WorkflowBrowser || h.Directory != "" {
+		if !filepath.IsAbs(h.Directory) || filepath.Clean(h.Directory) != h.Directory {
+			return fmt.Errorf("directory must be absolute and canonical")
+		}
+		canonical, err := filepath.EvalSymlinks(h.Directory)
+		if err != nil {
+			return fmt.Errorf("resolve directory: %w", err)
+		}
+		if canonical != h.Directory {
+			return fmt.Errorf("directory must be canonical (resolved path %q)", canonical)
+		}
+		info, err := os.Stat(h.Directory)
+		if err != nil {
+			return fmt.Errorf("stat directory: %w", err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("directory is not a directory")
+		}
 	}
 	switch h.Workflow {
 	case "":
+	case WorkflowBrowser:
 	case WorkflowPushVerified:
 		commit := h.Verification.Commit
 		if len(commit) != 40 && len(commit) != 64 {

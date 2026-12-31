@@ -305,8 +305,8 @@ func main() {
 			}
 			return imageGen.GenerateImage(ctx, req)
 		}),
-		delegateTool(cfg, ui.Action, policy),
-		agentTool(cfg, ui.Action, policy),
+		delegateTool(cfg, ui.Action, policy, console),
+		agentTool(cfg, ui.Action, policy, console),
 		tools.Visual(visualManager, cfg, console, policy),
 	}
 	foundation, err := projectconfig.Resolve(ctx, cwd)

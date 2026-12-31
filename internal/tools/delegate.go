@@ -21,7 +21,7 @@ type DelegateRequest struct {
 func Delegate(run func(context.Context, DelegateRequest) (string, error)) Tool {
 	return Tool{
 		Name:        "delegate",
-		Description: "Launch a scoped async background worker that stops when done and notifies you automatically. Returns immediately; do not call agents wait.",
+		Description: "Launch a scoped async background worker that stops when done and notifies you automatically. Returns immediately; do not call agents wait. For browser tasks, pass handoff: {version: 1, workflow: \"browser\", task: \"...\", allowed_origins: [...]} and inspect the returned latest_screenshot with view_image.",
 		Params: map[string]any{
 			"name":    map[string]any{"type": "string", "description": "worker name (not main)"},
 			"task":    map[string]any{"type": "string", "description": "scoped objective, workspace output paths, and checks"},

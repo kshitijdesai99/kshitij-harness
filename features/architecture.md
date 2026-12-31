@@ -11,6 +11,7 @@ Use this map to find the owning package; linked feature pages explain behavior a
 | [`cmd/kh`](../cmd/kh/) | CLI entry points, chat lifecycle, and application wiring | [Chat modes](chat-modes.md), [native agents](native-agents.md) |
 | [`internal/agent`](../internal/agent/) | Model/tool turn orchestration | [Execution loop](execution.md) |
 | [`internal/backend`](../internal/backend/) | Provider construction and selection | [Provider state](provider-state.md) |
+| [`internal/browser`](../internal/browser/) | Isolated CDP browser controller, origin guardrails, and sandboxed screenshots | [Browser use](browser-use.md) |
 | [`internal/config`](../internal/config/) | Defaults and persisted configuration | [Model settings](model-settings.md) |
 | [`internal/delegation`](../internal/delegation/) | Bounded task handoffs and verified-state Git push | [Native agents](native-agents.md#task-handoffs), [shell operations](shell.md#verified-git-push) |
 | [`internal/ecosystem`](../internal/ecosystem/) | Shared agent directory, transactional admission and process lifecycle | [Native agents](native-agents.md), [worker lifecycle](worker-lifecycle.md) |

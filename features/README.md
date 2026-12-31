@@ -14,6 +14,7 @@ Shared guides include [architecture](architecture.md), [development](development
 | [Shell commands](shell.md) | 2026-09-28 | Output handling, OS-permission filesystem access, explicit verified-state Git push |
 | [Structured editing](editing.md) | 2026-09-28 | Validated batches and cross-folder edits |
 | [Web search](web-search.md) | 2026-09-28 | Visible search/open/find actions; hosted schema activated on demand |
+| [Browser use](browser-use.md) | 2026-12-31 | Isolated `WorkflowBrowser` worker via native Go CDP (`chromedp`), origin approvals, and host-verified facts |
 | [Repository map (retired)](repository-map.md) | 2026-09-28 | Opt-in from 2026-09-29; removed 2026-12-09 in favor of on-demand inspection |
 | [Project configuration](project-configuration.md) | 2026-10-30 | `.agents`/`.agent`/`.claude`, compact on-demand context, validated assignment foundations, local plugins and explicitly trusted bounded hooks, MCP OAuth and connector inventory |
 

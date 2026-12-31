@@ -45,6 +45,7 @@ function toolIcon(name?: string) {
     case 'enable_web_search':
     case 'web_search':
     case 'search_web':
+    case 'browser':
       return <Globe size={14} />
     default:
       return <Wrench size={14} />
@@ -158,6 +159,14 @@ export function formatDuration(ms?: number): string {
 
 export function summarizeInput(item: TimelineItem): string {
   const obj = parseInputObject(item.input)
+  if (item.name === 'browser' && obj) {
+    const parts: string[] = []
+    if (typeof obj.action === 'string' && obj.action.trim()) parts.push(obj.action.trim())
+    if (typeof obj.url === 'string' && obj.url.trim()) parts.push(obj.url.trim())
+    else if (typeof obj.selector === 'string' && obj.selector.trim()) parts.push(obj.selector.trim())
+    else if (typeof obj.label === 'string' && obj.label.trim()) parts.push(obj.label.trim())
+    if (parts.length > 0) return parts.join(' ')
+  }
   if (obj) {
     const cmd = getCommand(obj)
     if (cmd) return `$ ${cmd}`

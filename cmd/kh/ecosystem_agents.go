@@ -9,13 +9,51 @@ import (
 	"strings"
 	"time"
 
+	"kh/internal/browser"
 	"kh/internal/config"
+	"kh/internal/delegation"
 	"kh/internal/ecosystem"
+	"kh/internal/tools"
 )
 
 type spawnReservationKey struct{}
 type spawnAttemptKey struct{}
 type spawnAttempt struct{ attempted, created bool }
+type browserApproverKey struct{}
+
+func withBrowserApprover(ctx context.Context, approver tools.Approver) context.Context {
+	if approver == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, browserApproverKey{}, approver)
+}
+
+func approveBrowserOrigins(ctx context.Context, h *delegation.Handoff) error {
+	if h == nil || h.Workflow != delegation.WorkflowBrowser {
+		return nil
+	}
+	approver, _ := ctx.Value(browserApproverKey{}).(tools.Approver)
+	for _, raw := range h.AllowedOrigins {
+		origin, err := browser.NormalizeOrigin(raw)
+		if err != nil {
+			return fmt.Errorf("invalid browser origin %q: %w", raw, err)
+		}
+		if browser.IsLoopbackOrigin(origin) {
+			continue
+		}
+		if approver == nil {
+			return fmt.Errorf("browser access requires user approval for %s", origin)
+		}
+		ok, err := approver.Approve(ctx, "browser access: "+origin, false)
+		if err != nil {
+			return fmt.Errorf("browser access approval failed for %s: %w", origin, err)
+		}
+		if !ok {
+			return fmt.Errorf("browser access declined by user for %s", origin)
+		}
+	}
+	return nil
+}
 
 func agentOperation(ctx context.Context, args []string, cfg config.Config) (string, error) {
 	if len(args) == 0 {
@@ -86,12 +124,23 @@ func agentOperation(ctx context.Context, args []string, cfg config.Config) (stri
 		}
 		return e.stop(ctx, args[1], scope)
 	case "assign":
+		if len(args) == 3 {
+			var h delegation.Handoff
+			if err := json.Unmarshal([]byte(args[2]), &h); err == nil {
+				if err := approveBrowserOrigins(ctx, &h); err != nil {
+					return "", err
+				}
+			}
+		}
 		return e.assignTask(ctx, args, cfg)
 	case "send":
 		return e.agentTransport(ctx, args, cfg)
 	case "spawn":
 		spawn, err := parseWorkerSpawn(args)
 		if err != nil {
+			return "", err
+		}
+		if err := approveBrowserOrigins(ctx, spawn.handoff); err != nil {
 			return "", err
 		}
 		if spawn.reuse {

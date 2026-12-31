@@ -87,6 +87,9 @@ func parseWorkerSpawn(args []string) (workerSpawn, error) {
 		if err != nil {
 			return s, err
 		}
+		if s.handoff.Workflow == delegation.WorkflowBrowser && strings.TrimSpace(s.handoff.Directory) == "" {
+			s.handoff.Directory = cwd
+		}
 		if s.handoff.Directory != cwd {
 			return s, fmt.Errorf("worker handoff directory must match the launch directory")
 		}

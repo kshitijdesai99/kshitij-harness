@@ -124,4 +124,37 @@ func TestResolveLocalFile(t *testing.T) {
 			t.Fatalf("expected error for non-localhost file URL host")
 		}
 	})
+
+	t.Run("allows browser sandbox screenshots and blocks other ~/.kh files", func(t *testing.T) {
+		fakeHome := t.TempDir()
+		t.Setenv("HOME", fakeHome)
+		t.Setenv("TMPDIR", filepath.Join(fakeHome, "tmp"))
+		shotDir := filepath.Join(fakeHome, ".kh", "browser-sandbox", "session-1", "screenshots")
+		if err := os.MkdirAll(shotDir, 0o755); err != nil {
+			t.Fatalf("mkdir screenshots: %v", err)
+		}
+		shotFile := filepath.Join(shotDir, "page.png")
+		if err := os.WriteFile(shotFile, []byte("png"), 0o644); err != nil {
+			t.Fatalf("write screenshot: %v", err)
+		}
+		shotReal, err := filepath.EvalSymlinks(shotFile)
+		if err != nil {
+			t.Fatalf("eval symlinks screenshot: %v", err)
+		}
+		got, err := app.ResolveLocalFile(ctx, shotFile)
+		if err != nil {
+			t.Fatalf("expected browser sandbox screenshot to be allowed: %v", err)
+		}
+		if got != shotReal {
+			t.Fatalf("got %q, want %q", got, shotReal)
+		}
+
+		configFile := filepath.Join(fakeHome, ".kh", "config.json")
+		if err := os.WriteFile(configFile, []byte("{}"), 0o644); err != nil {
+			t.Fatalf("write config.json: %v", err)
+		}
+		if _, err := app.ResolveLocalFile(ctx, configFile); err == nil {
+			t.Fatalf("expected ~/.kh/config.json to be rejected")
+		}
+	})
 }

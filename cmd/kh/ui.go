@@ -492,8 +492,8 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 			}
 			return imageGen.GenerateImage(ctx, req)
 		}),
-		delegateTool(cfg, nil, policy),
-		agentTool(cfg, nil, policy),
+		delegateTool(cfg, nil, policy, ws),
+		agentTool(cfg, nil, policy, ws),
 		tools.Visual(a.visualManager, cfg, ws, policy),
 	}
 	project := a.foundation.Config
@@ -1915,6 +1915,14 @@ func (a *webApp) ResolveLocalFile(_ context.Context, requestedPath string) (stri
 	if privTmp, err := filepath.EvalSymlinks("/tmp"); err == nil {
 		allowedRoots = append(allowedRoots, privTmp)
 	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		sandboxDir := filepath.Join(home, ".kh", "browser-sandbox")
+		if sandboxReal, err := filepath.EvalSymlinks(sandboxDir); err == nil {
+			allowedRoots = append(allowedRoots, sandboxReal)
+		} else {
+			allowedRoots = append(allowedRoots, filepath.Clean(sandboxDir))
+		}
+	}
 
 	within := false
 	for _, root := range allowedRoots {
@@ -2567,6 +2575,16 @@ func (s *webChatSession) Action(text string) {
 		if last.Kind == "hosted_action" && strings.TrimSpace(last.Text) == text {
 			s.mu.Unlock()
 			return
+		}
+		if last.Kind == "tool" {
+			firstWord := text
+			if i := strings.IndexAny(text, " \t\n"); i >= 0 {
+				firstWord = text[:i]
+			}
+			if (last.Name != "" && last.Name == firstWord) || strings.TrimSpace(last.Description) == text {
+				s.mu.Unlock()
+				return
+			}
 		}
 	}
 	item := webui.TimelineItem{

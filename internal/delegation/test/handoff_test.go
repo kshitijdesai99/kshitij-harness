@@ -192,3 +192,44 @@ func TestHandoffPushVerified(t *testing.T) {
 		t.Fatal("nonhex commit accepted")
 	}
 }
+
+func TestHandoffBrowser(t *testing.T) {
+	h := delegation.Handoff{
+		Version:        delegation.HandoffVersion,
+		Workflow:       delegation.WorkflowBrowser,
+		Task:           "Open the app and verify the heading.",
+		AllowedOrigins: []string{"http://localhost:3000", "https://example.com"},
+	}
+	if err := h.Validate(); err != nil {
+		t.Fatalf("expected valid browser handoff without directory, got: %v", err)
+	}
+	if h.Prompt() == "" {
+		t.Fatal("expected non-empty prompt for valid browser handoff")
+	}
+
+	// Non-empty directory must still be canonical.
+	dirH := h
+	dirH.Directory = "."
+	if dirH.Validate() == nil {
+		t.Fatal("accepted relative directory for browser handoff")
+	}
+
+	// Reject invalid origins.
+	for _, badOrigin := range []string{"", "   ", "ftp://example.com", "not-a-url"} {
+		bad := h
+		bad.AllowedOrigins = []string{badOrigin}
+		if bad.Validate() == nil {
+			t.Fatalf("accepted invalid allowed_origins entry %q", badOrigin)
+		}
+	}
+
+	// Reject more than MaxAllowedOrigins entries.
+	tooMany := h
+	tooMany.AllowedOrigins = make([]string, delegation.MaxAllowedOrigins+1)
+	for i := range tooMany.AllowedOrigins {
+		tooMany.AllowedOrigins[i] = "https://example.com"
+	}
+	if tooMany.Validate() == nil {
+		t.Fatal("accepted too many allowed_origins")
+	}
+}

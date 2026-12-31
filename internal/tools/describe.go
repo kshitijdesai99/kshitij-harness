@@ -14,9 +14,9 @@ func CommandLabel(command string) string { return "$ " + command }
 // arbitrary arguments (which may contain secrets or large edit payloads).
 func DescribeCall(name string, input json.RawMessage) []string {
 	var args struct {
-		Command, CommandLine, Path, Action, Address, Name, Query string
-		StartLine, EndLine                                       int
-		Edits                                                    []struct{ Path string }
+		Command, CommandLine, Path, Action, Address, Name, Query, URL, Selector, Label string
+		StartLine, EndLine                                                             int
+		Edits                                                                          []struct{ Path string }
 	}
 	if json.Unmarshal(input, &args) != nil {
 		return []string{toolLabel(name)}
@@ -83,6 +83,20 @@ func DescribeCall(name string, input json.RawMessage) []string {
 		return []string{strings.TrimSpace("visual " + args.Action + " " + args.Name)}
 	case "memory":
 		return []string{strings.TrimSpace("memory " + args.Action)}
+	case "browser":
+		parts := []string{"browser"}
+		if args.Action != "" {
+			parts = append(parts, args.Action)
+		}
+		switch {
+		case args.URL != "":
+			parts = append(parts, args.URL)
+		case args.Selector != "":
+			parts = append(parts, args.Selector)
+		case args.Label != "":
+			parts = append(parts, args.Label)
+		}
+		return []string{strings.Join(parts, " ")}
 	case "delegate":
 		if args.Name != "" {
 			return []string{"delegate " + args.Name}

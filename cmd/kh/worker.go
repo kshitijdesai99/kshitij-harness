@@ -7,10 +7,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"kh/internal/backend"
+	"kh/internal/browser"
 	"kh/internal/config"
 	"kh/internal/delegation"
 	"kh/internal/ecosystem"
@@ -133,6 +136,8 @@ func runTaskWorker(ctx context.Context, cfg, fromFile config.Config, h delegatio
 					conclusion = fmt.Sprintf("Verified commit %s on branch %s at upstream %s.\n%s", result.Commit, result.Branch, result.Upstream, result.Output)
 					ui.Reply(conclusion)
 				}
+			} else if h.Workflow == delegation.WorkflowBrowser {
+				conclusion, taskErr = runBrowserWorkerChat(ctx, cfg, fromFile, h, console, ui, &timing)
 			} else {
 				if db == nil {
 					db, taskErr = memory.Open(memory.Path())
@@ -248,8 +253,8 @@ func runWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegatio
 			}
 			return imageGen.GenerateImage(ctx, req)
 		}),
-		delegateTool(cfg, ui.Action, policy),
-		agentTool(cfg, ui.Action, policy),
+		delegateTool(cfg, ui.Action, policy, console),
+		agentTool(cfg, ui.Action, policy, console),
 		tools.Visual(visualManager, cfg, console, policy),
 	}
 	ts = append(ts, project.Tools()...)
@@ -317,6 +322,107 @@ func runWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegatio
 		reply = r.LastResponse()
 	}
 	return reply, err
+}
+
+const browserWorkerSystemPrompt = `You are an isolated browser worker. You only have access to the browser tool and view_image (confined to your browser sandbox directory).
+Drive the browser using navigate, click, type, press, scroll, wait, snapshot, screenshot, console, tabs, and close.
+Take screenshots of key states and inspect them with view_image before reporting visual results.
+Never invent unvisited page content or claim actions succeeded without tool evidence.
+If a navigation returns ORIGIN_APPROVAL_REQUIRED, stop cleanly and report the exact blocked origin.`
+
+func runBrowserWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegation.Handoff, console *terminal.Console, ui terminal.Renderer, timing *ecosystem.TaskTimings) (string, error) {
+	setupStart := time.Now()
+	e := currentEcosystem
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory for browser sandbox: %w", err)
+	}
+	sandboxKey := e.self.ID
+	if sandboxKey == "" {
+		sandboxKey = session.New()
+	}
+	sandboxDir := filepath.Join(home, ".kh", "browser-sandbox", sandboxKey)
+	for _, sub := range []string{"screenshots", "uploads", "references"} {
+		if err := os.MkdirAll(filepath.Join(sandboxDir, sub), 0o755); err != nil {
+			return "", fmt.Errorf("create browser sandbox directory: %w", err)
+		}
+	}
+	browserOpts := browser.Options{
+		SandboxDir:     sandboxDir,
+		AllowedOrigins: h.AllowedOrigins,
+	}
+	if os.Getenv("KH_BROWSER_HEADLESS") != "1" {
+		browserOpts.ProfileDir = filepath.Join(home, ".kh", "browser-profile")
+	}
+	ctrl, err := browser.NewController(browserOpts)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = ctrl.Close() }()
+
+	// Isolated worker: ONLY browser and sandbox-confined view_image.
+	exposed := []tools.Tool{
+		tools.Browser(ctrl),
+		tools.ViewImageInRoot(sandboxDir),
+	}
+	chatConfig := cfg
+	chatConfig.System = browserWorkerSystemPrompt
+	p, err := backend.New(chatConfig, exposed, ui)
+	if err != nil {
+		return "", err
+	}
+	id := session.New()
+	if parentSess := os.Getenv("KH_PARENT_SESSION_ID"); parentSess != "" {
+		_ = session.SaveParentSession(id, parentSess)
+	}
+	archive, err := session.OpenArchive(id)
+	if err != nil {
+		return "", err
+	}
+	defer archive.Close()
+	if err := archive.Append(session.ArchiveRecord{Event: provider.Event{Type: "session_start"}, Origin: "new"}); err != nil {
+		return "", err
+	}
+	if observed, ok := p.(provider.EventObserver); ok {
+		observed.SetEventObserver(func(ev provider.Event) error { return archive.Append(session.ArchiveRecord{Event: ev}) })
+	}
+	c := chat{
+		archive:   archive,
+		model:     p,
+		backend:   cfg.Provider,
+		id:        id,
+		identity:  session.NewIdentity("kh:"+e.self.ParentID, e.self.Name),
+		input:     terminalChatInput{console},
+		ui:        terminalChatPresenter{ui},
+		tools:     exposed,
+		seen:      fromFile,
+		policy:    tools.NewApprovalPolicy(cfg.Auto),
+		taskFresh: true,
+	}
+	timing.ContextMS += time.Since(setupStart).Milliseconds()
+	executionStart := time.Now()
+	err = c.turn(ctx, h.Prompt())
+	timing.ExecutionMS = time.Since(executionStart).Milliseconds()
+	reply := ""
+	if r, ok := p.(provider.LastResponder); ok {
+		reply = r.LastResponse()
+	}
+	facts := ctrl.Facts()
+	var b strings.Builder
+	if strings.TrimSpace(reply) != "" {
+		b.WriteString(reply)
+		b.WriteString("\n\n")
+	}
+	b.WriteString("BROWSER_HOST_FACTS:\n")
+	fmt.Fprintf(&b, "- visited_origins: %v\n", facts.VisitedOrigins)
+	fmt.Fprintf(&b, "- blocked_origins: %v\n", facts.BlockedOrigins)
+	if facts.LatestScreenshot != "" {
+		fmt.Fprintf(&b, "- latest_screenshot: %s\n", facts.LatestScreenshot)
+	} else {
+		b.WriteString("- latest_screenshot: (none)\n")
+	}
+	fmt.Fprintf(&b, "- console_errors: %d", len(facts.ConsoleErrors))
+	return b.String(), err
 }
 
 // directCoreTools are exposed as first-class tool schemas so every fresh chat

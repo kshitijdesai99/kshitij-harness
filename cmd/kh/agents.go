@@ -32,7 +32,7 @@ func agentCommand(args []string, cfg config.Config) error {
 	return err
 }
 
-func delegateTool(cfg config.Config, action func(string), policy *tools.ApprovalPolicy) tools.Tool {
+func delegateTool(cfg config.Config, action func(string), policy *tools.ApprovalPolicy, approver tools.Approver) tools.Tool {
 	spawning := make(chan struct{}, 1)
 	return tools.Delegate(func(ctx context.Context, req tools.DelegateRequest) (string, error) {
 		select {
@@ -66,7 +66,7 @@ func delegateTool(cfg config.Config, action func(string), policy *tools.Approval
 				*field = value
 			}
 		}
-		out, err := agentOperation(ctx, args, active)
+		out, err := agentOperation(withBrowserApprover(ctx, approver), args, active)
 		if err != nil {
 			return "", err
 		}
@@ -77,7 +77,7 @@ func delegateTool(cfg config.Config, action func(string), policy *tools.Approval
 	})
 }
 
-func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPolicy) tools.Tool {
+func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPolicy, approver tools.Approver) tools.Tool {
 	// Serialize this chat's spawns, including parallel tool calls. Reads and
 	// messages need not wait for a model request or the spawned task to finish.
 	spawning := make(chan struct{}, 1)
@@ -148,7 +148,7 @@ func agentTool(cfg config.Config, action func(string), policy *tools.ApprovalPol
 				*field = value
 			}
 		}
-		out, err := agentOperation(ctx, args, active)
+		out, err := agentOperation(withBrowserApprover(ctx, approver), args, active)
 		if err == nil && request.Action == "set_role" {
 			// Native tool reminder only: preserve the CLI's JSON snapshot contract.
 			switch ecosystem.Role(request.Role) {
