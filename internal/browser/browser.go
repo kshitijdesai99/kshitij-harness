@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/remote"
 )
@@ -86,6 +87,60 @@ func ResolveWebSocketURL(ctx context.Context, rawURL string) (string, error) {
 	return strings.TrimSpace(payload.WebSocketDebuggerURL), nil
 }
 
+// CreateSharedTab creates a new browser tab via the CDP HTTP endpoint
+// (/json/new?about:blank) so Chromium owns the tab independently of chromedp.
+func CreateSharedTab(ctx context.Context, httpBaseURL string) (target.ID, error) {
+	u := strings.TrimRight(strings.TrimSpace(httpBaseURL), "/")
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return "", fmt.Errorf("unsupported CDP HTTP URL scheme: %q", httpBaseURL)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint := u + "/json/new?about:blank"
+
+	tryMethod := func(method string) (target.ID, int, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(reqCtx, method, endpoint, nil)
+		if err != nil {
+			return "", 0, fmt.Errorf("build %s request: %w", method, err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", 0, fmt.Errorf("%s %s: %w", method, endpoint, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return "", resp.StatusCode, fmt.Errorf("%s %s: unexpected status %d", method, endpoint, resp.StatusCode)
+		}
+		var payload struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+			return "", resp.StatusCode, fmt.Errorf("decode %s: %w", endpoint, err)
+		}
+		id := strings.TrimSpace(payload.ID)
+		if id == "" {
+			return "", resp.StatusCode, fmt.Errorf("%s %s: missing tab id", method, endpoint)
+		}
+		return target.ID(id), resp.StatusCode, nil
+	}
+
+	id, status, err := tryMethod(http.MethodPut)
+	if err == nil {
+		return id, nil
+	}
+	if status == http.StatusMethodNotAllowed {
+		id, _, getErr := tryMethod(http.MethodGet)
+		if getErr == nil {
+			return id, nil
+		}
+		return "", fmt.Errorf("create shared tab failed: PUT (%v); GET fallback (%w)", err, getErr)
+	}
+	return "", fmt.Errorf("create shared tab failed: %w", err)
+}
+
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if t := strings.TrimSpace(v); t != "" {
@@ -104,23 +159,24 @@ func pickFreeLoopbackPort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-func launchSharedBrowser(bin, profileDir string) (string, error) {
+func launchSharedBrowser(bin, profileDir string) (string, string, error) {
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
-		return "", fmt.Errorf("create shared browser profile directory: %w", err)
+		return "", "", fmt.Errorf("create shared browser profile directory: %w", err)
 	}
 	statePath := filepath.Join(profileDir, "cdp.json")
 	if data, err := os.ReadFile(statePath); err == nil {
 		var state cdpState
 		if json.Unmarshal(data, &state) == nil && state.Port > 0 {
-			if wsURL, err := ResolveWebSocketURL(context.Background(), fmt.Sprintf("http://127.0.0.1:%d", state.Port)); err == nil {
-				return wsURL, nil
+			httpBase := fmt.Sprintf("http://127.0.0.1:%d", state.Port)
+			if wsURL, err := ResolveWebSocketURL(context.Background(), httpBase); err == nil {
+				return wsURL, httpBase, nil
 			}
 		}
 	}
 
 	port, err := pickFreeLoopbackPort()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	cmd := exec.Command(bin,
 		fmt.Sprintf("--remote-debugging-port=%d", port),
@@ -132,7 +188,7 @@ func launchSharedBrowser(bin, profileDir string) (string, error) {
 	)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("launch shared browser: %w", err)
+		return "", "", fmt.Errorf("launch shared browser: %w", err)
 	}
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
@@ -146,12 +202,12 @@ func launchSharedBrowser(bin, profileDir string) (string, error) {
 			if raw, mErr := json.Marshal(cdpState{Port: port, PID: pid}); mErr == nil {
 				_ = os.WriteFile(statePath, raw, 0o600)
 			}
-			return wsURL, nil
+			return wsURL, endpoint, nil
 		}
 		lastErr = err
 		time.Sleep(150 * time.Millisecond)
 	}
-	return "", fmt.Errorf("shared browser CDP not ready at %s within 8s: %w", endpoint, lastErr)
+	return "", "", fmt.Errorf("shared browser CDP not ready at %s within 8s: %w", endpoint, lastErr)
 }
 
 // HostFacts summarizes observed browser activity for host reporting.
@@ -213,16 +269,16 @@ func (c *Controller) Close() error {
 	c.started = false
 
 	if c.sharedBrowser {
-		// Cancel the allocator first to detach the remote CDP WebSocket before
-		// canceling the browser context, so chromedp does not send
-		// Target.closeTarget and close the user's visible tab.
-		if c.allocCancel != nil {
-			c.allocCancel()
-			c.allocCancel = nil
-		}
+		// Shared tabs are created via /json/new and attached with WithTargetID
+		// and WithDetachOnCancel, so canceling detaches cleanly without
+		// sending Target.closeTarget.
 		if c.browserCancel != nil {
 			c.browserCancel()
 			c.browserCancel = nil
+		}
+		if c.allocCancel != nil {
+			c.allocCancel()
+			c.allocCancel = nil
 		}
 	} else {
 		if c.browserCancel != nil {
@@ -276,7 +332,19 @@ func (c *Controller) ensureStartedLocked() error {
 			return fmt.Errorf("resolve CDP URL: %w", err)
 		}
 		allocCtx, allocCancel := remote.NewAllocator(context.Background(), wsURL)
-		browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithListener(c.handleTargetEvent))
+		ctxOpts := []chromedp.ContextOption{
+			chromedp.WithListener(c.handleTargetEvent),
+			chromedp.WithDetachOnCancel(),
+		}
+		if strings.HasPrefix(cdpURL, "http://") || strings.HasPrefix(cdpURL, "https://") {
+			tabID, err := CreateSharedTab(context.Background(), cdpURL)
+			if err != nil {
+				allocCancel()
+				return fmt.Errorf("create tab on CDP browser: %w", err)
+			}
+			ctxOpts = append(ctxOpts, chromedp.WithTargetID(tabID))
+		}
+		browserCtx, browserCancel := chromedp.NewContext(allocCtx, ctxOpts...)
 		if err := chromedp.Do(browserCtx); err != nil {
 			browserCancel()
 			allocCancel()
@@ -297,12 +365,16 @@ func (c *Controller) ensureStartedLocked() error {
 		if err != nil {
 			return err
 		}
-		wsURL, err := launchSharedBrowser(bin, strings.TrimSpace(c.opts.ProfileDir))
+		wsURL, httpBaseURL, err := launchSharedBrowser(bin, strings.TrimSpace(c.opts.ProfileDir))
 		if err != nil {
 			return err
 		}
+		tabID, err := CreateSharedTab(context.Background(), httpBaseURL)
+		if err != nil {
+			return fmt.Errorf("create tab on shared browser: %w", err)
+		}
 		allocCtx, allocCancel := remote.NewAllocator(context.Background(), wsURL)
-		browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithListener(c.handleTargetEvent))
+		browserCtx, browserCancel := chromedp.NewContext(allocCtx, chromedp.WithTargetID(tabID), chromedp.WithDetachOnCancel(), chromedp.WithListener(c.handleTargetEvent))
 		if err := chromedp.Do(browserCtx); err != nil {
 			browserCancel()
 			allocCancel()

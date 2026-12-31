@@ -311,3 +311,52 @@ func TestResolveWebSocketURL(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateSharedTab(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("PUT json/new returns target id", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPut || r.URL.Path != "/json/new" || r.URL.RawQuery != "about:blank" {
+				http.Error(w, "unexpected request", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"TAB123"}`))
+		}))
+		defer srv.Close()
+
+		got, err := browser.CreateSharedTab(ctx, srv.URL)
+		if err != nil {
+			t.Fatalf("CreateSharedTab error: %v", err)
+		}
+		if string(got) != "TAB123" {
+			t.Fatalf("got %q, want TAB123", got)
+		}
+	})
+
+	t.Run("falls back to GET when PUT returns 405", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if r.Method != http.MethodGet || r.URL.Path != "/json/new" || r.URL.RawQuery != "about:blank" {
+				http.Error(w, "unexpected request", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"TAB456"}`))
+		}))
+		defer srv.Close()
+
+		got, err := browser.CreateSharedTab(ctx, srv.URL)
+		if err != nil {
+			t.Fatalf("CreateSharedTab fallback error: %v", err)
+		}
+		if string(got) != "TAB456" {
+			t.Fatalf("got %q, want TAB456", got)
+		}
+	})
+}

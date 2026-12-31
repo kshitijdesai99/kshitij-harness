@@ -326,6 +326,7 @@ func runWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegatio
 
 const browserWorkerSystemPrompt = `You are an isolated browser worker. You only have access to the browser tool and view_image (confined to your browser sandbox directory).
 Drive the browser using navigate, click, type, press, scroll, wait, snapshot, screenshot, console, tabs, and close.
+Do not call browser action "close" at the end of a task so the tab stays open for the user.
 Take screenshots of key states and inspect them with view_image before reporting visual results.
 Never invent unvisited page content or claim actions succeeded without tool evidence.
 If a navigation returns ORIGIN_APPROVAL_REQUIRED, stop cleanly and report the exact blocked origin.`
