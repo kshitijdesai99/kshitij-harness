@@ -212,13 +212,27 @@ func (c *Controller) Close() error {
 	c.closed = true
 	c.started = false
 
-	if c.browserCancel != nil {
-		c.browserCancel()
-		c.browserCancel = nil
-	}
-	if c.allocCancel != nil {
-		c.allocCancel()
-		c.allocCancel = nil
+	if c.sharedBrowser {
+		// Cancel the allocator first to detach the remote CDP WebSocket before
+		// canceling the browser context, so chromedp does not send
+		// Target.closeTarget and close the user's visible tab.
+		if c.allocCancel != nil {
+			c.allocCancel()
+			c.allocCancel = nil
+		}
+		if c.browserCancel != nil {
+			c.browserCancel()
+			c.browserCancel = nil
+		}
+	} else {
+		if c.browserCancel != nil {
+			c.browserCancel()
+			c.browserCancel = nil
+		}
+		if c.allocCancel != nil {
+			c.allocCancel()
+			c.allocCancel = nil
+		}
 	}
 	c.browserCtx = nil
 	c.allocCtx = nil
