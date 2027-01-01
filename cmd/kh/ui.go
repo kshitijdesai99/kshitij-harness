@@ -190,7 +190,8 @@ type webApp struct {
 	db            *memory.Store
 	eco           *ecosystemRuntime
 	visualManager *visual.Manager
-	foundation    projectconfig.FoundationSnapshot
+	foundation      projectconfig.FoundationSnapshot
+	foundationCache map[string]projectconfig.FoundationSnapshot
 	session       *webChatSession
 	stopWorkers   func()
 	workers       []webui.WorkerInfo
@@ -248,6 +249,10 @@ func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionI
 	if err != nil {
 		return nil, err
 	}
+	homeDir, _ := os.UserHomeDir()
+	foundationCache := map[string]projectconfig.FoundationSnapshot{
+		foundationCacheKey(cfg, cwd, homeDir): foundation,
+	}
 
 	exePath := resolvedExecutable()
 	startupFP, fpErr := binaryFingerprint(exePath)
@@ -257,20 +262,21 @@ func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionI
 	}
 
 	app := &webApp{
-		broker:        webui.NewBroker(),
-		baseCfg:       cfg,
-		fromFile:      fromFile,
-		exePath:       exePath,
-		startupFP:     startupFP,
-		buildID:       buildID,
-		cwd:           cwd,
-		repoScope:     memory.RepoScope(cwd),
-		owner:         memory.Owner(cwd),
-		gitBranch:     detectGitBranch(cwd),
-		db:            db,
-		eco:           eco,
-		visualManager: visualManager,
-		foundation:    foundation,
+		broker:          webui.NewBroker(),
+		baseCfg:         cfg,
+		fromFile:        fromFile,
+		exePath:         exePath,
+		startupFP:       startupFP,
+		buildID:         buildID,
+		cwd:             cwd,
+		repoScope:       memory.RepoScope(cwd),
+		owner:           memory.Owner(cwd),
+		gitBranch:       detectGitBranch(cwd),
+		db:              db,
+		eco:             eco,
+		visualManager:   visualManager,
+		foundation:      foundation,
+		foundationCache: foundationCache,
 	}
 
 	sess, err := app.openSession(ctx, id, resuming)
@@ -421,6 +427,46 @@ func (a *webApp) startWorkerPoller(ctx context.Context) func() {
 	return func() { once.Do(func() { cancel(); <-done }) }
 }
 
+func foundationCacheKey(cfg config.Config, cwd, homeDir string) string {
+	b, _ := json.Marshal(struct {
+		Cwd       string                           `json:"cwd"`
+		HomeDir   string                           `json:"home_dir"`
+		Providers map[string]config.ProviderConfig `json:"providers"`
+	}{
+		Cwd:       cwd,
+		HomeDir:   homeDir,
+		Providers: cfg.Providers,
+	})
+	return string(b)
+}
+
+func (a *webApp) resolveFoundation(ctx context.Context, cfg config.Config) (projectconfig.FoundationSnapshot, error) {
+	homeDir, _ := os.UserHomeDir()
+	key := foundationCacheKey(cfg, a.cwd, homeDir)
+	a.mu.Lock()
+	if a.foundationCache != nil {
+		if snap, ok := a.foundationCache[key]; ok {
+			a.foundation = snap
+			a.mu.Unlock()
+			return snap, nil
+		}
+	}
+	a.mu.Unlock()
+
+	snap, err := resolveProjectFoundation(ctx, cfg, a.cwd)
+	if err != nil {
+		return projectconfig.FoundationSnapshot{}, err
+	}
+	a.mu.Lock()
+	if a.foundationCache == nil {
+		a.foundationCache = make(map[string]projectconfig.FoundationSnapshot)
+	}
+	a.foundationCache[key] = snap
+	a.foundation = snap
+	a.mu.Unlock()
+	return snap, nil
+}
+
 func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*webChatSession, error) {
 	a.mu.Lock()
 	cfg, initial := a.baseCfg, a.session == nil
@@ -457,12 +503,19 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		seen = latest
 		cfg.Auto = latest.Auto
 		cfg.MemoryHybrid = latest.MemoryHybrid
+		cfg.MemoryProvider = latest.MemoryProvider
+		cfg.Providers = latest.Providers
 		if backend.Normalize(latest.Provider) == cfg.Provider {
 			if !initial {
 				cfg.Model, cfg.Effort = latest.Model, latest.Effort
 			}
 			applySettings = true
 		}
+	}
+
+	foundation, err := a.resolveFoundation(ctx, cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	ws := newWebChatSession(a.broker)
@@ -495,7 +548,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		agentTool(cfg, nil, policy, ws),
 		tools.Visual(a.visualManager, cfg, ws, policy),
 	}
-	project := a.foundation.Config
+	project := foundation.Config
 	ts = append(ts, project.Tools()...)
 
 	mcpTools, closeMCP, connectors, err := projectTools(ctx, project, ws, policy, func(string) {})
@@ -641,6 +694,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 
 	ws.chat = c
 	ws.closeMCP = closeMCP
+	ws.baseTools = ts
 	ws.exposedTools = exposed
 	ws.chatConfig = chatConfig
 	ws.hostedWebSlot = &hostedWeb
@@ -909,8 +963,8 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 		}
 		sess.chat.reloadMemory(ctx)
 
-		// Refresh background learner if learning model changed.
-		if cfg.MemoryModel != sess.chat.seen.MemoryModel || cfg.SummaryMaxTokens != sess.chat.seen.SummaryMaxTokens {
+		// Refresh background learner if learning model or provider changed.
+		if cfg.MemoryModel != sess.chat.seen.MemoryModel || cfg.MemoryProvider != sess.chat.seen.MemoryProvider || cfg.SummaryMaxTokens != sess.chat.seen.SummaryMaxTokens {
 			if sess.chat.learn != nil {
 				sess.chat.learn.Close(2 * time.Second)
 				sess.chat.learn = nil
@@ -919,6 +973,7 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 				sess.chat.learn = learn.New(a.db, a.repoScope, a.owner, hookModel(cfg), cfg.SummaryMaxTokens*4)
 			}
 			sess.chat.seen.MemoryModel = cfg.MemoryModel
+			sess.chat.seen.MemoryProvider = cfg.MemoryProvider
 			sess.chat.seen.SummaryMaxTokens = cfg.SummaryMaxTokens
 		}
 		a.broker.Publish(webui.Event{Type: "state", Data: a.Snapshot(ctx)})
@@ -2000,6 +2055,7 @@ type webChatSession struct {
 	broker             *webui.Broker
 	chat               *chat
 	closeMCP           func()
+	baseTools          []tools.Tool
 	exposedTools       []tools.Tool
 	chatConfig         config.Config
 	hostedWebSlot      *provider.OnDemandWebSearch
@@ -2295,12 +2351,60 @@ func (s *webChatSession) SwitchProvider(targetProvider, targetModel, targetEffor
 		cfg.Auto = s.chat.policy.Auto()
 	}
 
-	p, err := backend.New(cfg, s.exposedTools, s)
+	webSearchActive := false
+	if cfg.WebSearch {
+		supported, err := providerSupportsWebSearch(cfg)
+		if err != nil {
+			return err
+		}
+		webSearchActive = supported
+	}
+
+	var nextExposed []tools.Tool
+	var nextDispatch []tools.Tool
+	var nextLogicalCall func(provider.Call) (provider.Call, bool)
+	enableWebTool := tools.EnableWebSearch(func() error {
+		if s.hostedWebSlot == nil || *s.hostedWebSlot == nil {
+			return fmt.Errorf("provider does not support on-demand web search")
+		}
+		return (*s.hostedWebSlot).EnableWebSearch()
+	})
+
+	if len(s.baseTools) > 0 {
+		ts := append([]tools.Tool(nil), s.baseTools...)
+		if webSearchActive {
+			ts = append(ts, enableWebTool)
+		}
+		registry, err := tools.NewRegistry(ts)
+		if err != nil {
+			return err
+		}
+		nextExposed = registry.ToolsWithDirect(directCoreTools...)
+		nextDispatch = append(append([]tools.Tool(nil), ts...), nextExposed...)
+		nextLogicalCall = registry.LogicalCall
+	} else {
+		for _, tool := range s.exposedTools {
+			if tool.Name == tools.EnableWebSearchToolName {
+				continue
+			}
+			nextExposed = append(nextExposed, tool)
+		}
+		if webSearchActive {
+			nextExposed = append(nextExposed, enableWebTool)
+		}
+	}
+
+	p, err := backend.New(cfg, nextExposed, s)
 	if err != nil {
 		return err
 	}
+	s.exposedTools = nextExposed
+	if nextDispatch != nil {
+		s.chat.tools = nextDispatch
+		s.chat.logicalCall = nextLogicalCall
+	}
 	if s.hostedWebSlot != nil {
-		if cfg.WebSearch {
+		if webSearchActive {
 			if hw, ok := p.(provider.OnDemandWebSearch); ok {
 				hw.DeferWebSearch()
 				*s.hostedWebSlot = hw

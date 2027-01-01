@@ -25,13 +25,15 @@ func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error
 	var inv EcosystemInventory
 
 	// Plugins: ~/.gemini/config/plugins/<name>/
-	inv.Plugins = append(inv.Plugins, scanAgyPluginsDir(filepath.Join(configRoot, "plugins"))...)
+	inv.Plugins = append(inv.Plugins, scanPluginsDir(filepath.Join(configRoot, "plugins"))...)
 
-	// Standalone skills (separate from plugin skills): ~/.gemini/config/skills and ~/.gemini/skills.
+	// Standalone skills (separate from plugin skills): ~/.gemini/config/skills,
+	// ~/.gemini/skills, and ~/.gemini/antigravity/builtin/skills.
 	seenSkills := map[string]bool{}
 	for _, dir := range []string{
 		filepath.Join(configRoot, "skills"),
 		filepath.Join(geminiRoot, "skills"),
+		filepath.Join(geminiRoot, "antigravity", "builtin", "skills"),
 	} {
 		for _, item := range scanSkillsDir(dir) {
 			if seenSkills[item.ID] {
@@ -69,7 +71,7 @@ func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error
 	return inv, nil
 }
 
-func scanAgyPluginsDir(dir string) []EcosystemItem {
+func scanPluginsDir(dir string) []EcosystemItem {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -96,30 +98,35 @@ func scanAgyPluginsDir(dir string) []EcosystemItem {
 			continue
 		}
 
-		manifestPath := filepath.Join(bundleDir, "plugin.json")
 		displayName := name
 		description := ""
 		itemPath := bundleDir
 		hasManifest := false
 
-		if info, err := os.Lstat(manifestPath); err == nil && info.Mode().IsRegular() {
-			hasManifest = true
-			itemPath = manifestPath
-			if data, err := readBoundedFile(manifestPath, maxDiscoverRead); err == nil {
-				var meta struct {
-					Name        string `json:"name"`
-					Description string `json:"description"`
-				}
-				if json.Unmarshal(data, &meta) == nil {
-					if strings.TrimSpace(meta.Name) != "" {
-						displayName = strings.TrimSpace(meta.Name)
+		for _, manifestPath := range []string{
+			filepath.Join(bundleDir, "plugin.json"),
+			filepath.Join(bundleDir, ".claude-plugin", "plugin.json"),
+		} {
+			if info, err := os.Lstat(manifestPath); err == nil && info.Mode().IsRegular() {
+				hasManifest = true
+				itemPath = manifestPath
+				if data, err := readBoundedFile(manifestPath, maxDiscoverRead); err == nil {
+					var meta struct {
+						Name        string `json:"name"`
+						Description string `json:"description"`
 					}
-					description = strings.TrimSpace(meta.Description)
+					if json.Unmarshal(data, &meta) == nil {
+						if strings.TrimSpace(meta.Name) != "" {
+							displayName = strings.TrimSpace(meta.Name)
+						}
+						description = strings.TrimSpace(meta.Description)
+					}
 				}
+				break
 			}
 		}
 
-		if !hasManifest && !dirExists(filepath.Join(bundleDir, "skills")) && !dirExists(filepath.Join(bundleDir, "rules")) {
+		if !hasManifest && !dirExists(filepath.Join(bundleDir, "skills")) && !dirExists(filepath.Join(bundleDir, "rules")) && !dirExists(filepath.Join(bundleDir, "commands")) {
 			continue
 		}
 

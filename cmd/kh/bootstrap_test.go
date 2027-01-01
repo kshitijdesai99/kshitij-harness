@@ -176,3 +176,42 @@ func TestCollectSelectedImportsRespectsOptIn(t *testing.T) {
 		t.Fatalf("opted-in collectSelectedImports = %+v, want 1 openai skill focus-skill", got)
 	}
 }
+
+func TestCollectSelectedImportsStrictIDMatching(t *testing.T) {
+	home := t.TempDir()
+	rootAgents := filepath.Join(home, "AGENTS.md")
+	claudeAgents := filepath.Join(home, ".claude", "AGENTS.md")
+	if err := os.MkdirAll(filepath.Dir(claudeAgents), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rootAgents, []byte("# Root AGENTS\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(claudeAgents, []byte("# Claude AGENTS\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Defaults
+	cfg.Providers = map[string]config.ProviderConfig{
+		"local": {
+			Imports: config.ProviderImports{
+				Rules: []string{"AGENTS.md"},
+			},
+		},
+	}
+
+	got := collectSelectedImports(context.Background(), cfg, home)
+	if len(got) != 1 {
+		t.Fatalf("collectSelectedImports returned %d items (%+v), want exactly 1 (~/AGENTS.md only)", len(got), got)
+	}
+	if got[0].ID != "AGENTS.md" || got[0].Provider != "local" || got[0].Facet != "rules" {
+		t.Fatalf("unexpected selected import: %+v", got[0])
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(rootAgents)
+	if err != nil {
+		resolvedRoot = rootAgents
+	}
+	if got[0].Path != resolvedRoot {
+		t.Fatalf("selected path = %q, want %q", got[0].Path, resolvedRoot)
+	}
+}

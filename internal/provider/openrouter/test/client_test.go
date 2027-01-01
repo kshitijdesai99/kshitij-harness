@@ -390,3 +390,27 @@ func TestOpenRouterStreamToolCallArgumentsValidation(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenRouterSaveLoadRestoresModelWhenEmpty(t *testing.T) {
+	cfg1 := config.Defaults
+	cfg1.Model = "anthropic/claude-3.5-sonnet"
+	c1 := openrouter.New(cfg1, config.ProviderConfig{}, nil, &captureOutput{})
+
+	saved, err := c1.Save()
+	if err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	cfg2 := config.Defaults
+	cfg2.Model = ""
+	c2 := openrouter.New(cfg2, config.ProviderConfig{}, nil, &captureOutput{})
+	if before, _ := c2.Use("", ""); before != "" {
+		t.Fatalf("expected empty initial model on c2, got %q", before)
+	}
+	if err := c2.Load(saved); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if after, _ := c2.Use("", ""); after != "anthropic/claude-3.5-sonnet" {
+		t.Fatalf("restored model = %q, want %q", after, "anthropic/claude-3.5-sonnet")
+	}
+}

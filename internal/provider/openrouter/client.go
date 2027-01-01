@@ -40,6 +40,7 @@ type chatMessage struct {
 
 type savedState struct {
 	Session  string        `json:"session"`
+	Model    string        `json:"model,omitempty"`
 	Messages []chatMessage `json:"messages"`
 }
 
@@ -142,6 +143,7 @@ func (c *Client) LastStepResponse() string { return c.lastStepResponse }
 func (c *Client) Save() ([]byte, error) {
 	return json.Marshal(savedState{
 		Session:  c.session,
+		Model:    c.model,
 		Messages: c.messages,
 	})
 }
@@ -154,6 +156,9 @@ func (c *Client) Load(b []byte) error {
 	c.session = s.Session
 	if c.session == "" {
 		c.session = eventID()
+	}
+	if model := strings.TrimSpace(s.Model); model != "" {
+		c.model = model
 	}
 	c.messages = s.Messages
 	c.runtimeContext = ""

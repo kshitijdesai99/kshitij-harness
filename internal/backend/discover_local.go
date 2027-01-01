@@ -25,7 +25,7 @@ func DiscoverLocal(ctx context.Context, homeDir string) (EcosystemInventory, err
 
 	var inv EcosystemInventory
 
-	// Skills from ~/.agents/skills and ~/.claude/skills.
+	// Skills from ~/.agents/skills, ~/.claude/skills, and ~/.claude/commands.
 	seenSkills := map[string]bool{}
 	for _, dir := range []string{
 		filepath.Join(home, ".agents", "skills"),
@@ -37,6 +37,28 @@ func DiscoverLocal(ctx context.Context, homeDir string) (EcosystemInventory, err
 			}
 			seenSkills[item.ID] = true
 			inv.Skills = append(inv.Skills, item)
+		}
+	}
+	for _, item := range scanCommandsDir(filepath.Join(home, ".claude", "commands")) {
+		if seenSkills[item.ID] {
+			continue
+		}
+		seenSkills[item.ID] = true
+		inv.Skills = append(inv.Skills, item)
+	}
+
+	// Plugins from ~/.claude/plugins and ~/.agents/plugins.
+	seenPlugins := map[string]bool{}
+	for _, dir := range []string{
+		filepath.Join(home, ".claude", "plugins"),
+		filepath.Join(home, ".agents", "plugins"),
+	} {
+		for _, item := range scanPluginsDir(dir) {
+			if seenPlugins[item.ID] {
+				continue
+			}
+			seenPlugins[item.ID] = true
+			inv.Plugins = append(inv.Plugins, item)
 		}
 	}
 
@@ -162,6 +184,58 @@ func scanSkillsDir(dir string) []EcosystemItem {
 			Description: readSkillDescription(skillMD),
 		})
 	}
+	return items
+}
+
+func scanCommandsDir(dir string) []EcosystemItem {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	var items []EcosystemItem
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if path == dir {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".") || isSensitiveName(name) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.ToLower(filepath.Ext(name)) != ".md" {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || rel == "" || strings.HasPrefix(rel, "..") {
+			return nil
+		}
+		cmdID := strings.ReplaceAll(strings.TrimSuffix(filepath.ToSlash(rel), filepath.Ext(rel)), "/", ":")
+		if cmdID == "" {
+			return nil
+		}
+		items = append(items, EcosystemItem{
+			ID:          cmdID,
+			Name:        cmdID,
+			Facet:       FacetSkills,
+			Path:        path,
+			Description: readSkillDescription(path),
+		})
+		return nil
+	})
 	return items
 }
 

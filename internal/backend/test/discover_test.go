@@ -61,13 +61,13 @@ func TestDiscoverOpenAI(t *testing.T) {
 
 func TestDiscoverAgy(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
 
 	writeFile(t, home, ".gemini/config/plugins/my-plug/plugin.json", `{"name":"my-plug","description":"Test plugin"}`)
 	writeFile(t, home, ".gemini/config/plugins/my-plug/skills/p-skill/SKILL.md", "---\nname: p-skill\ndescription: Plugin skill\n---\n")
 	writeFile(t, home, ".gemini/config/plugins/my-plug/rules/p-rule.md", "# Plugin rule\n")
 	writeFile(t, home, ".gemini/config/plugins/my-plug/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo hi"}]}]}}`)
 	writeFile(t, home, ".gemini/config/skills/solo/SKILL.md", "---\nname: solo\ndescription: Solo skill\n---\n")
+	writeFile(t, home, ".gemini/antigravity/builtin/skills/builtin-skill/SKILL.md", "---\nname: builtin-skill\ndescription: Builtin skill\n---\n")
 	writeFile(t, home, ".gemini/GEMINI.md", "# Gemini global rules\n")
 
 	mod, ok := backend.Get("agy")
@@ -77,8 +77,14 @@ func TestDiscoverAgy(t *testing.T) {
 	if mod.Discover == nil {
 		t.Fatal("expected agy module to wire Discover")
 	}
+	for _, facet := range mod.Capabilities.ImportFacets {
+		if facet == backend.FacetHooks {
+			t.Fatalf("expected agy ImportFacets to omit hooks, got: %+v", mod.Capabilities.ImportFacets)
+		}
+	}
 
-	inv, err := mod.Discover(context.Background(), "")
+	// Pass home explicitly to verify mod.Discover forwards homeDir without relying on $HOME.
+	inv, err := mod.Discover(context.Background(), home)
 	if err != nil {
 		t.Fatalf("Discover(agy) error: %v", err)
 	}
@@ -90,8 +96,8 @@ func TestDiscoverAgy(t *testing.T) {
 		t.Fatalf("expected plugin bundle_dir metadata, got: %+v", inv.Plugins[0])
 	}
 
-	if len(inv.Skills) != 1 || inv.Skills[0].ID != "solo" || inv.Skills[0].Facet != backend.FacetSkills {
-		t.Fatalf("expected only solo skill (separate from plugin skills), got: %+v", inv.Skills)
+	if len(inv.Skills) != 2 || inv.Skills[0].ID != "builtin-skill" || inv.Skills[1].ID != "solo" {
+		t.Fatalf("expected builtin-skill and solo skills (separate from plugin skills), got: %+v", inv.Skills)
 	}
 
 	if len(inv.Rules) != 1 || inv.Rules[0].Name != "GEMINI.md" || inv.Rules[0].Facet != backend.FacetRules {
@@ -105,9 +111,12 @@ func TestDiscoverAgy(t *testing.T) {
 
 func TestDiscoverLocal(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
 
 	writeFile(t, home, ".agents/skills/ask/SKILL.md", "---\nname: ask\ndescription: Ask mode\n---\n")
+	writeFile(t, home, ".claude/commands/review.md", "---\ndescription: Review command\n---\nReview body\n")
+	writeFile(t, home, ".claude/commands/db/check.md", "---\ndescription: DB check\n---\nCheck body\n")
+	writeFile(t, home, ".claude/plugins/claude-plug/plugin.json", `{"name":"claude-plug","description":"Claude plugin"}`)
+	writeFile(t, home, ".agents/plugins/agents-plug/skills/plug-skill/SKILL.md", "---\nname: plug-skill\ndescription: Agents plugin skill\n---\n")
 	writeFile(t, home, "AGENTS.md", "# Root agents\n")
 	writeFile(t, home, ".claude/AGENTS.md", "# Claude agents\n")
 	writeFile(t, home, ".claude/rules/style.md", "# Style guide\n")
@@ -127,13 +136,37 @@ func TestDiscoverLocal(t *testing.T) {
 		t.Fatal("expected local module to wire Discover")
 	}
 
-	inv, err := mod.Discover(context.Background(), "")
+	inv, err := mod.Discover(context.Background(), home)
 	if err != nil {
 		t.Fatalf("Discover(local) error: %v", err)
 	}
 
-	if len(inv.Skills) != 1 || inv.Skills[0].ID != "ask" || inv.Skills[0].Facet != backend.FacetSkills {
-		t.Fatalf("unexpected local skills: %+v", inv.Skills)
+	wantSkills := map[string]bool{"ask": true, "review": true, "db:check": true}
+	if len(inv.Skills) != len(wantSkills) {
+		t.Fatalf("unexpected local skills/commands count: %+v", inv.Skills)
+	}
+	for _, s := range inv.Skills {
+		if !wantSkills[s.ID] || s.Facet != backend.FacetSkills {
+			t.Fatalf("unexpected local skill/command: %+v", s)
+		}
+		delete(wantSkills, s.ID)
+	}
+	if len(wantSkills) != 0 {
+		t.Fatalf("missing expected local skills/commands: %+v", wantSkills)
+	}
+
+	wantPlugins := map[string]bool{"claude-plug": true, "agents-plug": true}
+	if len(inv.Plugins) != len(wantPlugins) {
+		t.Fatalf("unexpected local plugins count: %+v", inv.Plugins)
+	}
+	for _, p := range inv.Plugins {
+		if !wantPlugins[p.ID] || p.Facet != backend.FacetPlugins || p.Meta["bundle_dir"] == "" {
+			t.Fatalf("unexpected local plugin: %+v", p)
+		}
+		delete(wantPlugins, p.ID)
+	}
+	if len(wantPlugins) != 0 {
+		t.Fatalf("missing expected local plugins: %+v", wantPlugins)
 	}
 	if len(inv.Rules) != 3 {
 		t.Fatalf("expected 3 local rules with distinct home-relative IDs, got: %+v", inv.Rules)

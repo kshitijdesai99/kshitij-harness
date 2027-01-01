@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"kh/internal/config"
+	"kh/internal/provider"
+	"kh/internal/tools"
 	"kh/internal/webui"
 )
 
@@ -140,5 +142,113 @@ func TestWebAppSaveConfigAndSnapshotCapabilities(t *testing.T) {
 	badMem.MemoryProvider = "nonexistent"
 	if _, err := app.SaveConfig(ctx, badMem); err == nil {
 		t.Fatalf("expected error saving unknown memory_provider")
+	}
+}
+
+func TestWebChatSessionSwitchProviderUpdatesEnableWebSearch(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	var hostedWeb provider.OnDemandWebSearch
+	cfg := config.Defaults
+	cfg.Provider = "openai"
+	cfg.WebSearch = true
+
+	ws := newWebChatSession(webui.NewBroker())
+	ws.chatConfig = cfg
+	ws.hostedWebSlot = &hostedWeb
+	ws.baseTools = []tools.Tool{
+		{Name: "bash", Description: "run shell commands"},
+	}
+	ws.chat = &chat{
+		backend: "openai",
+		policy:  tools.NewApprovalPolicy(false),
+	}
+
+	hasTool := func(list []tools.Tool, name string) bool {
+		for _, tool := range list {
+			if tool.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Switch to openrouter: enable_web_search must be removed from dispatch tools.
+	if err := ws.SwitchProvider("openrouter", "openai/gpt-4o-mini", "", nil); err != nil {
+		t.Fatalf("SwitchProvider(openrouter): %v", err)
+	}
+	if hasTool(ws.chat.tools, tools.EnableWebSearchToolName) {
+		t.Fatal("expected enable_web_search to be removed after switching to openrouter")
+	}
+	if hostedWeb != nil {
+		t.Fatal("expected hostedWebSlot to be nil for openrouter")
+	}
+
+	// Switch back to openai: enable_web_search must be restored.
+	if err := ws.SwitchProvider("openai", "gpt-6-luna", "medium", nil); err != nil {
+		t.Fatalf("SwitchProvider(openai): %v", err)
+	}
+	if !hasTool(ws.chat.tools, tools.EnableWebSearchToolName) {
+		t.Fatal("expected enable_web_search to be restored after switching back to openai")
+	}
+	if hostedWeb == nil {
+		t.Fatal("expected hostedWebSlot to be non-nil for openai with web_search=true")
+	}
+}
+
+func TestWebAppResolveFoundationReResolvesWhenImportsChange(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ws := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte("HOME_RULE_MARKER"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &webApp{
+		cwd:     ws,
+		baseCfg: config.Defaults,
+		broker:  webui.NewBroker(),
+	}
+	ctx := context.Background()
+
+	// Initial resolve with no imports should not include ~/AGENTS.md.
+	snap1, err := app.resolveFoundation(ctx, config.Defaults)
+	if err != nil {
+		t.Fatalf("resolveFoundation(default): %v", err)
+	}
+	if strings.Contains(snap1.Config.Prompt, "HOME_RULE_MARKER") {
+		t.Fatal("default foundation should not include opted-out ~/AGENTS.md")
+	}
+
+	// Calling again with same config hits cache.
+	if len(app.foundationCache) != 1 {
+		t.Fatalf("foundationCache size = %d, want 1", len(app.foundationCache))
+	}
+	if _, err := app.resolveFoundation(ctx, config.Defaults); err != nil {
+		t.Fatalf("resolveFoundation(cached): %v", err)
+	}
+	if len(app.foundationCache) != 1 {
+		t.Fatalf("foundationCache size after cache hit = %d, want 1", len(app.foundationCache))
+	}
+
+	// Opting into ~/AGENTS.md re-resolves and includes it.
+	opted := config.Defaults
+	opted.Providers = map[string]config.ProviderConfig{
+		"local": {
+			Imports: config.ProviderImports{
+				Rules: []string{"AGENTS.md"},
+			},
+		},
+	}
+	snap2, err := app.resolveFoundation(ctx, opted)
+	if err != nil {
+		t.Fatalf("resolveFoundation(opted): %v", err)
+	}
+	if !strings.Contains(snap2.Config.Prompt, "HOME_RULE_MARKER") {
+		t.Fatalf("opted-in foundation missing HOME_RULE_MARKER: %q", snap2.Config.Prompt)
+	}
+	if len(app.foundationCache) != 2 {
+		t.Fatalf("foundationCache size after new selection = %d, want 2", len(app.foundationCache))
 	}
 }

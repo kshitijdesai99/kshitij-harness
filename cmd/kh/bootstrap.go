@@ -95,16 +95,6 @@ func collectSelectedImports(ctx context.Context, cfg config.Config, homeDir stri
 }
 
 func discoverProviderInventory(ctx context.Context, mod backend.ProviderModule, homeDir string) (backend.EcosystemInventory, error) {
-	if strings.TrimSpace(homeDir) != "" {
-		switch mod.ID {
-		case "openai":
-			return backend.DiscoverOpenAI(ctx, homeDir)
-		case "agy":
-			return backend.DiscoverAgy(ctx, homeDir)
-		case "local":
-			return backend.DiscoverLocal(ctx, homeDir)
-		}
-	}
 	if mod.Discover == nil {
 		return backend.EcosystemInventory{}, nil
 	}
@@ -122,7 +112,7 @@ func appendMatchingImports(dst []projectconfig.SelectedImport, providerID string
 		}
 	}
 	for _, item := range items {
-		if !allow[item.ID] && !allow[item.Name] {
+		if !allow[item.ID] {
 			continue
 		}
 		dst = append(dst, projectconfig.SelectedImport{

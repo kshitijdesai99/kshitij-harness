@@ -55,8 +55,8 @@ func registerBuiltins(r *Registry) {
 				Detail:     "Run kh login openai",
 			}
 		},
-		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
-			return DiscoverOpenAI(ctx, "")
+		Discover: func(ctx context.Context, homeDir string) (EcosystemInventory, error) {
+			return DiscoverOpenAI(ctx, homeDir)
 		},
 	})
 
@@ -72,7 +72,7 @@ func registerBuiltins(r *Registry) {
 			Effort:          true,
 			TitleGeneration: true,
 			EffortLevels:    []string{"none", "low", "medium", "high", "xhigh", "max"},
-			ImportFacets:    []Facet{FacetSkills, FacetPlugins, FacetHooks, FacetRules, FacetMCP},
+			ImportFacets:    []Facet{FacetSkills, FacetPlugins, FacetRules, FacetMCP},
 		},
 		NewClient: func(c config.Config, _ []tools.Tool, out provider.Output) (provider.Provider, error) {
 			return antigravity.New(c, out), nil
@@ -111,8 +111,8 @@ func registerBuiltins(r *Registry) {
 			return model, effort
 		},
 		GenerateTitle: antigravity.GenerateTitle,
-		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
-			return DiscoverAgy(ctx, "")
+		Discover: func(ctx context.Context, homeDir string) (EcosystemInventory, error) {
+			return DiscoverAgy(ctx, homeDir)
 		},
 	})
 
@@ -156,7 +156,7 @@ func registerBuiltins(r *Registry) {
 		AuthKind:    AuthNone,
 		Capabilities: Capabilities{
 			Models:       false,
-			ImportFacets: []Facet{FacetSkills, FacetRules, FacetMCP},
+			ImportFacets: []Facet{FacetSkills, FacetPlugins, FacetRules, FacetMCP},
 		},
 		AuthStatus: func(_ context.Context, _ config.ProviderConfig) AuthStatus {
 			return AuthStatus{
@@ -164,8 +164,8 @@ func registerBuiltins(r *Registry) {
 				Detail:     "Local filesystem assets",
 			}
 		},
-		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
-			return DiscoverLocal(ctx, "")
+		Discover: func(ctx context.Context, homeDir string) (EcosystemInventory, error) {
+			return DiscoverLocal(ctx, homeDir)
 		},
 	})
 }
