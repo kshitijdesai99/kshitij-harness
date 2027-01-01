@@ -14,6 +14,12 @@ After pasted-image handling succeeds, each actual nonempty initial, steering, or
 
 After a successful, uncanceled eligible run, `Learner.FinishedAt` receives the current query, bounded recent context, observed tool results, reply, and event time. A nonempty reply queues durable-note extraction and eligible [procedure extraction](procedure-learning.md), followed by a summary check. Failed or canceled turns skip this completion hook. Extraction can decline or fail; [queue limits and summary rebuilding](learning-queue.md) also make saves non-guaranteed.
 
+### If extraction fails
+
+Memory extraction expects a single JSON object with a `save` array. An empty array means there was nothing to remember. kh ignores separate commentary, tolerates Markdown fences and retries an unusable reply once within the original deadline. The retry gives the model a format correction without repeating the rejected output. If both attempts fail, kh skips that note and the chat can continue.
+
+The notice identifies the query (`pre-hook`) or completion (`post-hook`) and a fixed error category such as a missing array or incorrect field type. It omits raw model output and decoder details, which can contain private text. Provider request errors follow the provider's own retry policy.
+
 ## Learning flow
 
 ![Eligible query and completion events enqueue selective learning; guarded saves and separate summary checks run in the background.](../diagrams/learning-flow.svg)
@@ -31,10 +37,11 @@ The flow follows [chat wiring](../cmd/kh/chat.go), [queue and extraction](../int
 | 2026-10-16 | Moved query hooks into the runner for steering/queued messages; supplied context and timestamps, and excluded canceled completion hooks. | `46c225b` |
 | 2026-10-23 | Fenced peer-coordinated completion evidence and added procedure extraction. | `23e7a86` |
 | 2026-11-22 | Made background provider work opt-in while keeping foreground recall and explicit saves/corrections. | Working tree |
+| 2027-01-01 | Added a format correction on retry and separate failure categories for note extraction so private replies stay out of notices. | Working tree |
 
 ## Inspect
 
-- Source: [chat wiring](../cmd/kh/chat.go), [runner](../internal/agent/loop.go), [learner](../internal/learn/learn.go).
-- Tests: [message hooks](../internal/agent/test/message_hook_test.go), [selective learning](../internal/learn/test/selective_test.go).
+- Source: [chat wiring](../cmd/kh/chat.go), [runner](../internal/agent/loop.go), [learner](../internal/learn/learn.go), [response handling](../internal/learn/ask.go).
+- Tests: [message hooks](../internal/agent/test/message_hook_test.go), [selective learning](../internal/learn/test/selective_test.go), [retry and privacy tests](../internal/learn/test/ask_test.go).
 
 [Feature index](README.md)

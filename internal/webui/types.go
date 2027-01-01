@@ -15,6 +15,7 @@ type TimelineItem struct {
 	Kind         string          `json:"kind"` // user, assistant, commentary, tool, hosted_action, notice, warning, action, agent_result, error
 	Timestamp    time.Time       `json:"timestamp"`
 	Text         string          `json:"text,omitempty"`
+	LoadedSkill  string          `json:"loaded_skill,omitempty"`
 	ImagePreview string          `json:"image_preview,omitempty"`
 	MessageID    string          `json:"message_id,omitempty"`
 	Streaming    bool            `json:"streaming,omitempty"`

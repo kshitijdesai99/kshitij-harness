@@ -37,9 +37,13 @@ func Ask(ctx context.Context, model Model, system, prompt string, v any) error {
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {
 		return &hookError{reason: "invalid response destination"}
 	}
+	var reason string
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return requestError(ctx, "canceled", err)
+		}
+		if attempt == 1 {
+			system += "\n\nYour previous reply could not be used (" + reason + "). Return exactly one JSON object matching the requested fields and types. Use valid JSON escaping, including doubled backslashes for LaTeX. No commentary, Markdown, or additional objects."
 		}
 		out := &capture{}
 		p, err := model(system, out)
@@ -53,26 +57,48 @@ func Ask(ctx context.Context, model Model, system, prompt string, v any) error {
 		if len(calls) != 0 {
 			return &hookError{reason: "unexpected tool call"}
 		}
-		text := strings.TrimSpace(out.text.String())
-		reason := "invalid JSON response"
-		if text == "" {
-			reason = "empty model response"
-		}
-		if i, j := strings.Index(text, "{"), strings.LastIndex(text, "}"); i >= 0 && j > i {
-			text = text[i : j+1] // tolerate fences or a stray sentence around the JSON
-		}
-		// Decode into a fresh value first: failed parsing must never partially
-		// modify the caller's destination, including across retry attempts.
-		if strings.HasPrefix(text, "{") {
-			decoded := reflect.New(dst.Elem().Type())
-			if err := json.Unmarshal([]byte(text), decoded.Interface()); err == nil {
-				dst.Elem().Set(decoded.Elem())
-				return nil
-			}
-		}
-		if attempt == 1 {
-			return &hookError{reason: reason + " after retry"}
+		reason = decodeReply(out.text.String(), dst)
+		if reason == "" {
+			return nil
 		}
 	}
-	panic("unreachable")
+	return &hookError{reason: reason + " after retry"}
+}
+
+// Report only fixed categories. Decoder errors and rejected values can include
+// private material. A failed attempt must not populate even part of dst.
+func decodeReply(text string, dst reflect.Value) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "empty model response"
+	}
+	// Permit Markdown fences and surrounding prose, but never pick a note
+	// from a top-level array or silently choose between multiple objects.
+	if !strings.HasPrefix(text, "{") && json.Valid([]byte(text)) {
+		return "expected JSON object"
+	}
+	start := strings.IndexAny(text, "[{")
+	if start < 0 {
+		return "missing JSON object"
+	}
+	if text[start] != '{' {
+		return "expected JSON object"
+	}
+	decoder := json.NewDecoder(strings.NewReader(text[start:]))
+	decoded := reflect.New(dst.Elem().Type())
+	if err := decoder.Decode(decoded.Interface()); err != nil {
+		var mismatch *json.UnmarshalTypeError
+		if errors.As(err, &mismatch) {
+			return "incorrect JSON field type"
+		}
+		return "malformed JSON"
+	}
+	if strings.ContainsAny(text[start+int(decoder.InputOffset()):], "{}[]") {
+		return "ambiguous JSON response"
+	}
+	if notes, ok := decoded.Interface().(*noteResponse); ok && notes.Save == nil {
+		return "missing save array"
+	}
+	dst.Elem().Set(decoded.Elem())
+	return ""
 }

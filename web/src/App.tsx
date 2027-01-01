@@ -838,6 +838,12 @@ function TimelineRow({
       return (
         <div className="msg-user-row">
           <div className="msg-user-bubble">
+            {item.loaded_skill && (
+              <span className="msg-loaded-skill">
+                <Sparkles size={13} aria-hidden="true" />
+                Skill loaded · /{item.loaded_skill}
+              </span>
+            )}
             {item.image_preview && (
               <button
                 type="button"

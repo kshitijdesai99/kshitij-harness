@@ -22,6 +22,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"kh/internal/session"
 )
 
 // TestProjectConfigMCPProcess is an actual stdio child launched by CLI startup.
@@ -292,7 +294,7 @@ func TestProjectConfigCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		projectCLIWrite(t, filepath.Join(cwd, ".agent", "settings.json"), string(data))
+		projectCLIWrite(t, filepath.Join(cwd, ".agents", "settings.json"), string(data))
 		return marker
 	}
 	rootFixtures := func(t *testing.T, cwd string) {
@@ -360,6 +362,42 @@ func TestProjectConfigCLI(t *testing.T) {
 			if step == 0 && strings.Contains(output, "LAZY-FIXTURE-SKILL-BODY") {
 				t.Error("metadata search returned skill body")
 			}
+		}
+	})
+	t.Run("skill expansion preserves original archive input", func(t *testing.T) {
+		home, cwd := fixture(t, false)
+		projectCLIWrite(t, filepath.Join(home, ".codex/skills/study-together/SKILL.md"), "COACHING-REFERENCE")
+		proxy, requests := projectCLIProxy(t, home, false)
+		const query = "Explain convolution.\nstudy together"
+		run(t, home, cwd, proxy, "", "-p", query)
+		if len(requests) != 1 {
+			t.Fatalf("provider requests=%d, want 1", len(requests))
+		}
+		encoded, _ := json.Marshal((<-requests).Input)
+		if !strings.Contains(string(encoded), "COACHING-REFERENCE") {
+			t.Fatal("skill missing from model input")
+		}
+		archives, err := filepath.Glob(filepath.Join(home, ".kh/sessions/v2/*/*.jsonl"))
+		if err != nil || len(archives) != 1 {
+			t.Fatalf("archives: %v %v", archives, err)
+		}
+		f, err := os.Open(archives[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		var count int
+		err = session.ReadArchive(f, func(r session.ArchiveRecord) error {
+			if r.Type == "user_message" {
+				count++
+				if r.Text != query || r.LoadedSkill != "study-together" {
+					t.Errorf("unexpected user record: %q, skill %q", r.Text, r.LoadedSkill)
+				}
+			}
+			return nil
+		})
+		if err != nil || count != 1 {
+			t.Fatalf("archived user records=%d: %v", count, err)
 		}
 	})
 	t.Run("root fixtures command alias uses agents precedence", func(t *testing.T) {
@@ -432,8 +470,8 @@ func TestProjectConfigCLI(t *testing.T) {
 	})
 	t.Run("startup summary and opt-in diagnostics", func(t *testing.T) {
 		home, cwd := fixture(t, false)
-		projectCLIWrite(t, filepath.Join(cwd, ".agent", "settings.json"), `{"hooks":{},"theme":"dark"}`)
-		projectCLIWrite(t, filepath.Join(cwd, ".agent", "commands", "project.md"), "SHADOW-DIAGNOSTICS")
+		projectCLIWrite(t, filepath.Join(cwd, ".agents", "settings.json"), `{"hooks":{},"theme":"dark"}`)
+		projectCLIWrite(t, filepath.Join(cwd, ".agents", "commands", "project.md"), "SHADOW-DIAGNOSTICS")
 		out := run(t, home, cwd, "", "/help\n")
 		if strings.Count(out, "(project config)") != 1 || !strings.Contains(out, "2 diagnostics (/project diagnostics)") || strings.Contains(out, "unsupported setting") {
 			t.Fatalf("noisy or missing startup summary: %s", out)
@@ -450,9 +488,9 @@ func TestProjectConfigCLI(t *testing.T) {
 	})
 	t.Run("help lists commands and skills without invocation", func(t *testing.T) {
 		home, cwd := fixture(t, false)
-		projectCLIWrite(t, filepath.Join(cwd, ".agent", "commands", "inspect.md"), "INSPECT-BODY")
-		projectCLIWrite(t, filepath.Join(cwd, ".claude", "skills", "explain", "SKILL.md"), "EXPLAIN-BODY")
-		projectCLIWrite(t, filepath.Join(cwd, ".agent", "commands", "help.md"), "SHADOW-NATIVE-HELP")
+		projectCLIWrite(t, filepath.Join(cwd, ".agents", "commands", "inspect.md"), "INSPECT-BODY")
+		projectCLIWrite(t, filepath.Join(cwd, ".codex", "skills", "explain", "SKILL.md"), "EXPLAIN-BODY")
+		projectCLIWrite(t, filepath.Join(cwd, ".agents", "commands", "help.md"), "SHADOW-NATIVE-HELP")
 		out := run(t, home, cwd, "", "/help\n")
 		if !strings.Contains(out, "Project commands/skills: /explain, /inspect") || !strings.Contains(out, "/compact") || strings.Contains(out, "SHADOW-NATIVE-HELP") || strings.Contains(out, "not logged in") {
 			t.Fatalf("help: %s", out)
@@ -462,9 +500,9 @@ func TestProjectConfigCLI(t *testing.T) {
 		t.Run("headless expands "+kind+" in provider request", func(t *testing.T) {
 			home, cwd := fixture(t, true)
 			projectCLIWrite(t, filepath.Join(home, ".claude", "CLAUDE.md"), "HOME-CONTEXT")
-			projectCLIWrite(t, filepath.Join(filepath.Dir(cwd), ".agent", "rules", "parent.md"), "ANCESTOR-CONTEXT")
+			projectCLIWrite(t, filepath.Join(filepath.Dir(cwd), ".agents", "rules", "parent.md"), "ANCESTOR-CONTEXT")
 			projectCLIWrite(t, filepath.Join(cwd, ".claude", "rules", "local.md"), "LOCAL-CONTEXT")
-			path := filepath.Join(cwd, ".agent", "commands", "inspect.md")
+			path := filepath.Join(cwd, ".agents", "commands", "inspect.md")
 			if kind == "skill" {
 				path = filepath.Join(cwd, ".claude", "skills", "inspect", "SKILL.md")
 			}

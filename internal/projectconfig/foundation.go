@@ -16,7 +16,7 @@ import (
 )
 
 // FoundationSchemaVersion changes whenever discovery or snapshot semantics change.
-const FoundationSchemaVersion = 1
+const FoundationSchemaVersion = 2
 
 // FoundationRef identifies inert project context, not authority to execute any
 // discovered script or start an MCP connection. IDs are opaque source digests.
@@ -295,6 +295,8 @@ func (t *sourceTrace) valid(ctx context.Context) bool {
 				return false
 			}
 			actual = value
+		case "skill-target":
+			actual, _ = filepath.EvalSymlinks(key.Path)
 		case "directory":
 			entries, err := os.ReadDir(key.Path)
 			if err != nil {

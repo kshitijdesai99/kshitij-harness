@@ -18,6 +18,10 @@ The browser opens at `http://127.0.0.1:4820` by default. If the port is busy, kh
 - **Stats.** Monitor live telemetry refreshed over SSE: last turn and context fill, cumulative session and workspace analytics, recent turns, knowledge store and hybrid ONNX retrieval health, tool call leaderboard, worker capacity and phase timings, bootstrap prompt budget, provider catalogs, MCP connectors, and project configuration.
 - **Config.** Review and save settings in `~/.kh/config.json`. kh validates changes before saving.
 
+### Equations in replies
+
+Use `\(x^2\)` or `$x^2$` for inline expressions and `\[x^2\]` or `$$x^2$$` for display equations. KaTeX renders supported expressions in live and reopened replies. Inline code and ordinary fenced code blocks keep the original examples. Wide display equations scroll horizontally.
+
 ### How it runs
 
 Vite builds the React frontend into `internal/webui/dist/`. Go embeds those assets in the kh binary with `//go:embed`. The local server streams updates through server-sent events.
@@ -37,12 +41,13 @@ Vite builds the React frontend into `internal/webui/dist/`. Go embeds those asse
 | Date | Change | Commit |
 |---|---|---|
 | 2026-12-22 | Added embedded Web UI (`kh ui`), tmux-free headless workers, Antigravity + OpenAI live model catalogs, nested worker sessions, async `delegate` wakeup, dedicated Memory/Stats/Config pages, and inline workspace image serving. | `cc1bfbc` |
+| 2027-01-01 | Added backslash math delimiters and same-line double-dollar display equations. Incomplete blocks wait for their closing delimiter during streaming. | Working tree |
 
 ## Inspect
 
 - [Web UI wiring](../cmd/kh/ui.go) and [headless worker transport](../cmd/kh/headless.go)
 - [HTTP/SSE server & embedded assets](../internal/webui/)
-- [Frontend source](../web/src/)
+- [Frontend source](../web/src/), [TeX parser](../web/src/components/remarkTex.ts) and [rendering tests](../web/test/markdown.test.mjs) (`npm test` from `web/`)
 - [Antigravity provider](../internal/provider/antigravity/) and [Codex catalog](../internal/provider/codex/catalog.go)
 - [Server tests](../internal/webui/test/server_test.go) and [headless worker tests](../cmd/kh/test/headless_worker_test.go)
 

@@ -15,6 +15,7 @@ export interface TimelineItem {
   kind: TimelineKind
   timestamp?: string
   text?: string
+  loaded_skill?: string
   image_preview?: string
   message_id?: string
   streaming?: boolean

@@ -28,6 +28,8 @@ type Hook struct {
 	Timeout      time.Duration
 	RequiresNode bool
 	TrustID      string
+	ScriptPath   string `json:",omitempty"`
+	ScriptDigest string `json:",omitempty"`
 }
 
 const maxPluginHooks = 256
@@ -115,6 +117,7 @@ func (l *loader) parsePluginHooks(root, identity, source string, data []byte) []
 		return nil
 	}
 	if wrapped, ok := object["hooks"]; ok {
+		object = nil // Unmarshal into a fresh map so the wrapper does not become an event.
 		if json.Unmarshal(wrapped, &object) != nil || object == nil {
 			l.warn(source, "invalid plugin hooks map")
 			return nil

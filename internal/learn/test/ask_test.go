@@ -136,3 +136,43 @@ func TestLocalMemoryHookExtraction(t *testing.T) {
 	}
 	t.Logf("live extraction succeeded: %d instruction(s)", len(notes))
 }
+
+func TestAskSeparatesCommentaryAndCorrectsInvalidReply(t *testing.T) {
+	n := 0
+	m := func(system string, out provider.Output) (provider.Provider, error) {
+		n++
+		return &fake{out: out, system: system, answer: func(system, prompt string) string {
+			provider.Reply(out, "private commentary {bad}", "commentary")
+			if n == 1 {
+				return "{private response}"
+			}
+			if !strings.Contains(system, "malformed JSON") || !strings.Contains(system, "exactly one JSON object") ||
+				strings.Contains(system+prompt, "private") || prompt != "task" {
+				t.Error("retry failed to correct the format privately")
+			}
+			return "```json\n{\"save\":[\"braces } {\"]}\n```"
+		}}, nil
+	}
+	var dst struct{ Save []string }
+	if err := learn.Ask(context.Background(), m, "instructions", "task", &dst); err != nil || n != 2 || len(dst.Save) != 1 {
+		t.Fatal(err, n, dst)
+	}
+}
+
+func TestNoteResponseRequiresOneSaveArray(t *testing.T) {
+	for reply, reason := range map[string]string{
+		`{"private":"data"}`:            "missing save array",
+		`{"save":null}`:                 "missing save array",
+		`{"save":"private"}`:            "incorrect JSON field type",
+		`{"save":[]} {"save":[]}`:       "ambiguous JSON response",
+		"```json\n[{\"save\":[]}]\n```": "expected JSON object",
+	} {
+		c := &calls{}
+		l := learn.New(open(t), repo, "", model(c, func(string, string) string { return reply }), 10000)
+		l.Message("test")
+		got := strings.Join(l.Close(5*time.Second), "\n")
+		if len(c.prompts) != 2 || !strings.Contains(got, "pre-hook, "+reason+" after retry") || strings.Contains(got, "private") {
+			t.Errorf("expected two attempts with %s, got %q", reason, got)
+		}
+	}
+}

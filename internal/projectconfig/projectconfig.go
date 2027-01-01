@@ -45,6 +45,7 @@ const maxFile = 512 * 1024
 const maxContext = 768 * 1024
 
 type loader struct {
+	home   string
 	config *Config
 	blocks []string
 	bytes  int
@@ -54,7 +55,7 @@ type loader struct {
 
 // Load reads ancestors from filesystem root to cwd, with home configuration
 // prepended as a global default only when home is not an ancestor of cwd.
-// At each level plain CLAUDE.md and AGENTS.md precede .claude, .agent, then
+// At each level plain CLAUDE.md and AGENTS.md precede .claude, .codex skills, then
 // .agents, and settings.local.json overrides
 // settings.json. Missing configuration is normal; unsafe/unreadable declarations
 // produce warnings. Invalid working directories and oversized binding guidance
@@ -91,6 +92,7 @@ func loadConfig(cwd string, trace *sourceTrace) (*Config, error) {
 	var dirs []string
 	if home, e := os.UserHomeDir(); e == nil {
 		if home, e = filepath.EvalSymlinks(home); e == nil {
+			l.home = home
 			isAncestor := false
 			for _, ancestor := range ancestors {
 				if ancestor == home {
@@ -116,7 +118,7 @@ func loadConfig(cwd string, trace *sourceTrace) (*Config, error) {
 			l.rule(filepath.Join(dir, name))
 		}
 		l.settings(filepath.Join(dir, ".mcp.json"), dir)
-		for _, name := range []string{".claude", ".agent", ".agents"} {
+		for _, name := range []string{".claude", ".codex", ".agents"} {
 			l.directory(filepath.Join(dir, name), dir)
 		}
 	}
@@ -291,6 +293,11 @@ func (l *loader) directory(root, base string) {
 		l.warn(root, "configuration directory must not be a symlink")
 		return
 	}
+	// Never walk the Codex runtime directory or load its settings.
+	if filepath.Base(root) == ".codex" {
+		l.codexSkills(filepath.Join(root, "skills"), base)
+		return
+	}
 	// Settings are read explicitly so local overrides are independent of lexical walk order.
 	for _, name := range []string{"mcp.json", ".mcp.json", "settings.json", "settings.local.json"} {
 		l.settings(filepath.Join(root, name), base)
@@ -305,6 +312,10 @@ func (l *loader) directory(root, base string) {
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
+			if filepath.Dir(path) == filepath.Join(root, "skills") {
+				l.linkedSkill(path, base)
+				return nil
+			}
 			l.warn(path, "symlink skipped")
 			return nil
 		}
@@ -387,4 +398,64 @@ func (l *loader) directory(root, base string) {
 		l.asset(path, root, kind)
 		return nil
 	})
+}
+
+func (l *loader) codexSkills(dir, base string) {
+	info, err := l.lstat(dir)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil || !info.IsDir() {
+		l.warn(dir, "expected a real skills directory")
+		return
+	}
+	entries, err := l.readDir(dir)
+	if err != nil {
+		l.warn(dir, err.Error())
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || sensitive(name) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if entry.Type()&os.ModeSymlink != 0 {
+			l.linkedSkill(path, base)
+		} else if entry.IsDir() {
+			l.command(name, filepath.Join(path, "SKILL.md"))
+		}
+	}
+}
+
+// Only a direct skills/<name> link may select an external skill. Pin the
+// canonical entry point for lazy reads, never walking the linked tree.
+func (l *loader) linkedSkill(path, base string) {
+	name := filepath.Base(path)
+	if strings.HasPrefix(name, ".") || sensitive(name) {
+		return
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if l.trace != nil {
+		// Intermediate links can change even if the original link does not.
+		l.trace.record(sourceKey{path, "skill-target"}, target)
+	}
+	if err != nil {
+		l.warn(path, "unresolved skill symlink skipped")
+		return
+	}
+	// Only user-installed links may point outside the declaring project.
+	if base != l.home {
+		rel, err := filepath.Rel(base, target)
+		if err != nil || !filepath.IsLocal(rel) {
+			l.warn(path, "skill symlink outside project skipped")
+			return
+		}
+	}
+	info, err := l.lstat(target)
+	if err != nil || !info.IsDir() || l.safePath(target, target) != nil {
+		l.warn(path, "invalid skill directory symlink skipped")
+		return
+	}
+	l.command(name, filepath.Join(target, "SKILL.md"))
 }

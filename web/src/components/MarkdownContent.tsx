@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
+import { remarkTex } from './remarkTex'
 import rehypeKatex from 'rehype-katex'
 import rehypeHighlight from 'rehype-highlight'
 import { Check, Copy, ExternalLink } from 'lucide-react'
@@ -132,7 +133,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
     <div className={`markdown-body ${streaming ? 'is-streaming' : ''}`}>
       <ReactMarkdown
         urlTransform={markdownUrlTransform}
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath, remarkTex]}
         rehypePlugins={[rehypeKatex, [rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
           pre({ children }) {

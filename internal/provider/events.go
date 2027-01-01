@@ -8,17 +8,18 @@ import "encoding/json"
 // An assistant item can finish in an attempt that later fails; AttemptEnd is
 // the authority for whether that attempt entered resumable provider history.
 type Event struct {
-	Type       string          `json:"type"`
-	AttemptID  string          `json:"attempt_id,omitempty"`
-	MessageID  string          `json:"message_id,omitempty"`
-	CallID     string          `json:"call_id,omitempty"`
-	Phase      string          `json:"phase,omitempty"`
-	Text       string          `json:"text,omitempty"`
-	Name       string          `json:"name,omitempty"`
-	Input      json.RawMessage `json:"input,omitempty"`
-	IsError    bool            `json:"is_error,omitempty"`
-	DurationMs int64           `json:"duration_ms,omitempty"`
-	Status     string          `json:"status,omitempty"`
+	Type        string          `json:"type"`
+	AttemptID   string          `json:"attempt_id,omitempty"`
+	MessageID   string          `json:"message_id,omitempty"`
+	CallID      string          `json:"call_id,omitempty"`
+	Phase       string          `json:"phase,omitempty"`
+	Text        string          `json:"text,omitempty"`
+	LoadedSkill string          `json:"loaded_skill,omitempty"`
+	Name        string          `json:"name,omitempty"`
+	Input       json.RawMessage `json:"input,omitempty"`
+	IsError     bool            `json:"is_error,omitempty"`
+	DurationMs  int64           `json:"duration_ms,omitempty"`
+	Status      string          `json:"status,omitempty"`
 }
 
 // EventObserver is optional. Failures must reach the caller without executing

@@ -244,6 +244,21 @@ func (r Runner) runOne(ctx context.Context, h projectconfig.Hook, in Input, data
 		return nil, "hook has no command"
 	}
 	cmd := exec.CommandContext(child, command, args...)
+	if h.ScriptPath != "" {
+		script, err := h.OpenHookScript()
+		if err != nil {
+			return nil, "Codex hook script unavailable or changed. Review kh plugins list"
+		}
+		defer script.Close()
+		cmd.ExtraFiles = []*os.File{script}
+		if command == "/usr/bin/python3" {
+			// Python probes script paths before execution. On macOS, opening
+			// /dev/fd/3 again shares the probe's file offset. Read fd 3 once.
+			cmd.Args = append(cmd.Args, "-c", `import sys; sys.argv.pop(0); __file__=sys.argv[0]; exec(compile(open(3,"rb").read(),__file__,"exec"))`, h.ScriptPath)
+		} else {
+			cmd.Args = append(cmd.Args, "/dev/fd/3")
+		}
+	}
 	cmd.Dir = in.Cwd
 	cmd.Stdin = bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

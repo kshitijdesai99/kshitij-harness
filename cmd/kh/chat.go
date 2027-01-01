@@ -144,7 +144,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 	}
 	currentQuery := msg
 	var origin learn.RunOrigin
-	var ecosystemSnapshot string
+	var ecosystemSnapshot, expandedMessage string
 	beforeMessage := func(ctx context.Context, query string) error {
 		if currentEcosystem != nil {
 			self, err := currentEcosystem.store.Get(ctx, currentEcosystem.self.ID)
@@ -225,8 +225,14 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 				c.hooks.pending = ""
 			}
 		}
+		// Expand once after hooks. Preserve the submitted text in both timelines.
+		event := provider.Event{Type: "user_message", Text: query}
+		expandedMessage = query
+		if actualUser {
+			expandedMessage, event.LoadedSkill = c.project.ExpandUserMessage(query)
+		}
 		if c.onTurnEvent != nil {
-			c.onTurnEvent(provider.Event{Type: "user_message", Text: query})
+			c.onTurnEvent(event)
 		}
 		if c.archive != nil {
 			source := "user"
@@ -235,7 +241,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			} else if c.identity != nil && c.identity.Role == "subagent" {
 				source = "delegated"
 			}
-			return c.archive.Append(session.ArchiveRecord{Event: provider.Event{Type: "user_message", Text: query}, Origin: source})
+			return c.archive.Append(session.ArchiveRecord{Event: event, Origin: source})
 		}
 		return nil
 	}
@@ -256,8 +262,10 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			if reply == "" {
 				return false, nil
 			}
-			if err := c.hooks.transcript.AppendAssistant(session.New(), reply, time.Now()); err != nil {
-				return false, err
+			if c.hooks.transcript != nil {
+				if err := c.hooks.transcript.AppendAssistant(session.New(), reply, time.Now()); err != nil {
+					return false, err
+				}
 			}
 			extra := c.hooks.run(ctx, "Stop", "", "", nil, active)
 			if err := ctx.Err(); err != nil {
@@ -291,7 +299,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			if setter, ok := c.model.(provider.RuntimeContextSetter); ok {
 				setter.SetRuntimeContext(ecosystemSnapshot)
 			}
-			return c.project.Expand(message)
+			return expandedMessage
 		},
 	}
 	if c.learn != nil {

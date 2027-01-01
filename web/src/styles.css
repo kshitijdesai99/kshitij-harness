@@ -1553,6 +1553,20 @@ select option {
   gap: 8px;
 }
 
+.msg-loaded-skill {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  color: var(--text);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .msg-user-text {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1627,6 +1641,12 @@ select option {
 }
 .markdown-body > *:last-child {
   margin-bottom: 0;
+}
+
+.markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.2em 0;
 }
 
 .markdown-body p {

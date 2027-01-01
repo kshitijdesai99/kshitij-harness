@@ -228,7 +228,7 @@ func TestOnDemandSizeAndEncodingLimits(t *testing.T) {
 	}
 }
 
-func TestAgentsAliasAndScopedRules(t *testing.T) {
+func TestAgentsPrecedenceAndScopedRules(t *testing.T) {
 	_, root := fixture(t)
 	write(t, root, ".claude/commands/which.md", "claude")
 	write(t, root, ".agent/commands/which.md", "singular")

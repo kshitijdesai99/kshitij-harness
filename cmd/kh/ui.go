@@ -2725,6 +2725,7 @@ func (s *webChatSession) handleTurnEvent(ev provider.Event) {
 			Timestamp:    time.Now().UTC(),
 			Text:         ev.Text,
 			ImagePreview: img,
+			LoadedSkill:  ev.LoadedSkill,
 		}
 		s.timeline = append(s.timeline, item)
 		s.mu.Unlock()
@@ -3050,10 +3051,11 @@ func (s *webChatSession) replayArchiveRecords(records []session.ArchiveRecord) {
 				continue
 			}
 			s.timeline = append(s.timeline, webui.TimelineItem{
-				ID:        s.nextID("user"),
-				Kind:      "user",
-				Timestamp: r.Timestamp,
-				Text:      r.Text,
+				ID:          s.nextID("user"),
+				Kind:        "user",
+				LoadedSkill: r.LoadedSkill,
+				Timestamp:   r.Timestamp,
+				Text:        r.Text,
 			})
 		case "assistant_delta":
 			kind := "assistant"

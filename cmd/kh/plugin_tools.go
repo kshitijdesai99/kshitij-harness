@@ -14,7 +14,7 @@ import (
 // Decorate the originals before constructing the registry: tool_invoke and
 // historical direct calls then reach the same approval/hook boundary once.
 func pluginTools(h *pluginLifecycle, ts []tools.Tool, approval tools.Approver, policy *tools.ApprovalPolicy) []tools.Tool {
-	if h == nil {
+	if h == nil || len(h.trusted) == 0 {
 		return ts
 	}
 	out := append([]tools.Tool(nil), ts...)

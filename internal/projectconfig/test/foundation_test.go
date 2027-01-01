@@ -39,7 +39,7 @@ func TestFoundationContentMembershipAndPrecedence(t *testing.T) {
 	home, root := fixture(t)
 	write(t, home, ".agents/rules/home.md", "home rule")
 	write(t, home, ".claude/commands/order.md", "home")
-	write(t, root, ".agent/commands/order.md", "parent")
+	write(t, root, ".agents/commands/order.md", "parent")
 	write(t, root, "child/.agents/commands/order.md", "child")
 	path := write(t, root, "AGENTS.md", "first guidance")
 	dir := filepath.Join(root, "child")
@@ -342,4 +342,40 @@ func BenchmarkFoundationResolve(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestLinkedSkillDiscoveryAndRetarget(t *testing.T) {
+	home, root := fixture(t)
+	source := filepath.Dir(write(t, root, "library/first/SKILL.md", "FIRST_BODY $ARGUMENTS"))
+	write(t, source, ".mcp.json", `{"mcpServers":{"private":{"command":"server"}}}`)
+	link := filepath.Join(home, ".codex/skills/check")
+	if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(source, link); err != nil {
+		t.Fatal(err)
+	}
+	cache := projectconfig.NewFoundationCache()
+	first := resolveFoundation(t, cache, root)
+	c := first.Config
+	if c.CommandDirs["check"] != source || !strings.Contains(c.Expand("/check now"), "FIRST_BODY now") || len(c.Servers) != 0 {
+		t.Fatal(c.CommandDirs, c.Expand("/check now"), c.Servers)
+	}
+	if got, err := capability(t, root, `{"action":"load","name":"check"}`); err != nil || !strings.Contains(got, "FIRST_BODY") {
+		t.Fatal(got, err)
+	}
+	if !resolveFoundation(t, cache, root).Hit {
+		t.Fatal("unchanged link missed cache")
+	}
+	next := filepath.Dir(write(t, root, "library/second/SKILL.md", "SECOND_BODY"))
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(next, link); err != nil {
+		t.Fatal(err)
+	}
+	changed := resolveFoundation(t, cache, root)
+	if changed.Hit || !strings.Contains(changed.Config.Expand("/check"), "SECOND_BODY") {
+		t.Fatal("retargeted skill remained stale")
+	}
 }

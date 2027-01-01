@@ -10,12 +10,12 @@ import (
 
 func TestRuntimeStateIsNotConfiguration(t *testing.T) {
 	home, root := fixture(t)
-	for _, path := range []string{".claude/projects/other/memory/MEMORY.md", ".claude/plans/old.md", ".agent/session-env/private.txt", ".claude/plugins/cache/other/skills/no/SKILL.md"} {
+	for _, path := range []string{".claude/projects/other/memory/MEMORY.md", ".claude/plans/old.md", ".agents/session-env/private.txt", ".claude/plugins/cache/other/skills/no/SKILL.md"} {
 		write(t, home, path, "RUNTIME_PRIVATE_CONTENT")
 	}
-	write(t, root, ".agent/rules/active.md", "ACTIVE_RULE")
-	write(t, root, ".agent/mcp.json", `{"mcpServers":{"test":{"command":"server"}}}`)
-	write(t, root, ".agent/settings.local.json", `{"mcpServers":{"test":{"command":"override"}}}`)
+	write(t, root, ".agents/rules/active.md", "ACTIVE_RULE")
+	write(t, root, ".agents/mcp.json", `{"mcpServers":{"test":{"command":"server"}}}`)
+	write(t, root, ".agents/settings.local.json", `{"mcpServers":{"test":{"command":"override"}}}`)
 	c := load(t, root)
 	if strings.Contains(c.Prompt, "RUNTIME_PRIVATE_CONTENT") || !strings.Contains(c.Prompt, "ACTIVE_RULE") {
 		t.Fatal(c.Prompt)
@@ -28,7 +28,7 @@ func TestRuntimeStateIsNotConfiguration(t *testing.T) {
 func TestContextBudgetPrefersProjectButKeepsHomeCommandInvocable(t *testing.T) {
 	home, root := fixture(t)
 	write(t, home, ".claude/commands/global.md", strings.Repeat("global instruction ", 26000))
-	write(t, root, ".agent/rules/project.md", strings.Repeat("specific rule ", 37000))
+	write(t, root, ".agents/rules/project.md", strings.Repeat("specific rule ", 37000))
 	c := load(t, root)
 	if strings.Contains(c.Prompt, "global instruction") || !strings.Contains(c.Prompt, "specific rule") {
 		t.Fatal("context budget did not prefer project")

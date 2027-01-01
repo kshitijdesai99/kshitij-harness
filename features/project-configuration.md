@@ -1,13 +1,15 @@
 # Project configuration
 
-Use `.agents`, `.agent`, and `.claude` directories for startup instructions, on-demand capabilities and assets, local plugins, and external MCP tools and content.
+Use `.claude` and `.agents` for project configuration. kh also discovers skills in `.codex/skills`.
 
 Introduced **2026-10-30** · commit `752f184`.
 
 ## Discovery and precedence
 
 - kh reads home configuration and ancestor directories from filesystem root through the startup working directory; this works outside Git repositories too.
-- At each ancestor, plain `CLAUDE.md` then `AGENTS.md` entry points are loaded before dot-directory configuration. More specific locations override less specific ones. Within one location, the order is `.claude`, `.agent`, then `.agents`, so `.agents` wins matching definitions. The singular `.agent` directory remains supported.
+- At each ancestor, plain `CLAUDE.md` then `AGENTS.md` entry points are loaded before dot-directory configuration. More specific locations override less specific ones. At the same level, kh searches `.claude`, then `.codex`, then `.agents`. The last matching definition wins. Move any configuration from the retired `.agent` directory into `.agents`, checking for conflicts first.
+- For project discovery under `.codex`, kh reads only `skills/<name>/SKILL.md` from visible skill directories. It skips internal skills such as `.system`, settings, MCP declarations and session data. [Personal Codex hooks](#personal-codex-hooks) use separate home-only discovery.
+- Each of the three roots accepts a directory symlink at `skills/<name>`. For example, linking `~/.codex/skills/review` to a checkout containing a regular `SKILL.md` exposes `/review`. Home links may point outside the home directory. Project links must resolve within the directory containing the configuration root. kh reads only the regular `SKILL.md` file in a linked directory and uses the link name for the command. Broken links appear in `/project diagnostics`.
 - Startup discovery, settings, and the capability catalog are loaded at launch. **Restart kh to refresh startup configuration**; resuming a saved session does not reload an already-running process. Explicit capability loads reread the indexed file. For another existing target, use the directory-scoped tools below; these do not change startup settings, slash commands, or MCP connections.
 
 ## Runtime memory policy
@@ -60,11 +62,13 @@ Search returns at most 50 metadata records with a truncation flag; the catalog h
 
 Slash invocation loads the selected command or skill body on demand. For example, `.agents/commands/review.md` defines `/review`, nested `commands/db/check.md` defines `/db:check`, and `skills/review/SKILL.md` defines `/review`. Invoke with arguments such as `/review current diff`. This is not a separate executable command runner or automatic agent spawn.
 
-Single-line invocations expand `$ARGUMENTS`/`${ARGUMENTS}`, whitespace-separated `$1`, `$2`, and so on, and `${CLAUDE_SKILL_DIR}` in the command reference. This is not shell parsing or substitution; built-in kh slash controls take precedence over matching project names.
+A slash skill can start a multiline request. Ordinary project commands still take one line. You can also put a skill name on its own first or last line, for example `guide-my-learning` or `Guide my learning`. The match ignores case and accepts spaces in place of hyphens or underscores. For a single word, use `/ask` or `use ask skill`. Quoted blocks, fenced code, ambiguous names and passing mentions do not select a skill. Each selection applies to that message. The web chat displays **Skill loaded** with its name when kh successfully adds the reference to model input. The badge is saved with the original message, so reopening a session does not rerun selection.
+
+Invocations expand `$ARGUMENTS`/`${ARGUMENTS}`, whitespace-separated `$1`, `$2`, and so on, and `${CLAUDE_SKILL_DIR}` in the command reference. This is not shell parsing or substitution; built-in kh slash controls take precedence over matching project names.
 
 Startup shows one configuration summary rather than individual warnings. Use `/project diagnostics` for the full startup diagnostics without reloading configuration. MCP trust prompts and connection failures still appear immediately.
 
-Text reads are limited to 512 KiB per file; automatic context has a 768 KiB safety budget, leaving room for core provider instructions. Binding `CLAUDE.md`, `AGENTS.md`, and rules are preserved rather than silently evicted to meet a compact-context target; exceeding either the 512 KiB per-file or 768 KiB aggregate binding budget produces an explicit error. Later, more-specific declarations retain their precedence. Symlinks are skipped, not followed. Skill/command descriptions are used for discovery, but model selection, allowed tools, hooks, and invocation restrictions in frontmatter are not enforced.
+Text reads are limited to 512 KiB per file; automatic context has a 768 KiB safety budget, leaving room for core provider instructions. Binding `CLAUDE.md`, `AGENTS.md`, and rules are preserved rather than silently evicted to meet a compact-context target; exceeding either the 512 KiB per-file or 768 KiB aggregate binding budget produces an explicit error. Later, more-specific declarations retain their precedence. kh skips symlinks except for [direct skill directory links](#discovery-and-precedence). Skill/command descriptions are used for discovery, but model selection, allowed tools, hooks, and invocation restrictions in frontmatter are not enforced.
 
 Trash directories, root metadata/log/lock/database files, saved chats, plans, environment snapshots, and caches are not project declarations and are skipped. Only the supported local plugin layout below is loaded. Project content is reference data, not permission to bypass kh's controls; database-backed [procedures](procedure-loading.md) remain separate.
 
@@ -101,6 +105,16 @@ Plugin commands and skills are namespaced: a bundle named `demo` exposes `/demo:
 Direct bundles load unless disabled by `enabledPlugins` in that configuration directory's settings, using a plugin name or `name@marketplace` key; local settings override settings. Version-2 `plugins/installed_plugins.json` records require an explicitly enabled qualified key and an absolute `installPath` under that same configuration directory's `plugins/` tree. User-scoped records are accepted; project/local records must match the declaring project directory.
 
 This reads existing local bundles only: kh does not resolve marketplaces, download, install, or update plugins. Unsupported manifest fields do not gain runtime behavior. The explicit executable exception is the bounded [plugin hook subset](#plugin-hooks) below; loading a command, skill, script, or other Markdown reference remains inert.
+
+## Personal Codex hooks
+
+To reuse your own session procedures, review `~/.codex/hooks.json` and its scripts. Run `kh plugins list` and check the `codex-home` row and home path. Use [the trust commands](#plugin-hooks) with that row’s full fingerprint and restart kh. The grant covers the supported declarations and script contents together. Editing a script invalidates the grant. Review changes before granting trust again. Project-local `.codex/hooks.json` files are ignored.
+
+The supported subset uses command hooks for `SessionStart`, `UserPromptSubmit` and `Stop`. Use a direct invocation such as `/usr/bin/python3 -I "$HOME/.codex/hooks/workspace.py"`. The other supported interpreters are `/bin/sh` and `/bin/bash`, with the same quoted script path and no flags. Scripts must be regular files directly under `~/.codex/hooks/`. kh checks the script fingerprint before each call and uses the same [runtime limits](#runtime-bounds) as plugin hooks.
+
+Each root chat gets a stable `kh-` identifier derived from its session ID. A resume sends `source: resume` with the same identifier so a workspace hook can reopen the same folder. Startup and prompt hooks can supply preferences and session procedures through `additionalContext`. They cannot authorize actions. A `systemMessage` appears as a notice. Personal hooks alone do not create a Claude transcript or receive one.
+
+A workspace hook can use `Stop` to merge changes that the assistant staged during the turn. The hook defines the workspace location, file format and merge behavior. kh does not automatically save raw messages into those records or trigger another turn from the personal hook’s output.
 
 ## Plugin hooks
 
@@ -152,7 +166,7 @@ Markdown commands and skills remain inert references: kh does not add shell expa
 
 ## MCP and safety
 
-Declare `mcpServers` in `mcp.json`, `.mcp.json`, `settings.json`, or `settings.local.json` within any supported configuration directory, or in an ancestor/home `.mcp.json`. At each location, the standalone `.mcp.json` loads first; within `.claude`, `.agent`, or `.agents`, the order is `mcp.json`, `.mcp.json`, settings, then local settings. Matching server names replace earlier definitions. Server definitions accept `command`, `args`, and `env` for stdio, or `url` and `headers` for HTTP, plus `type` to select transport. JSON values and environment variables are configuration, not prompt instructions.
+Declare `mcpServers` in `mcp.json`, `.mcp.json`, `settings.json`, or `settings.local.json` within any supported configuration directory, or in an ancestor/home `.mcp.json`. At each location, the standalone `.mcp.json` loads first; within `.claude` or `.agents`, the order is `mcp.json`, `.mcp.json`, settings, then local settings. Matching server names replace earlier definitions. Server definitions accept `command`, `args`, and `env` for stdio, or `url` and `headers` for HTTP, plus `type` to select transport. JSON values and environment variables are configuration, not prompt instructions.
 
 MCP servers expose real tools and advertised resources/prompts over stdio or Streamable HTTP. Connecting requires startup trust; individual calls, including content reads, require tool approval when [auto approval](write-approvals.md) is off. Auto mode can approve both steps automatically.
 
@@ -219,9 +233,14 @@ This is a supported subset of filesystem configuration and local plugin content,
 | 2026-11-07 | Removed plugin-identity-dependent continuation/root selection; hook output now uses JSON-quoted provenance and generic on-demand skill discovery with explicit approved tools. | Working tree (uncommitted) |
 | 2026-11-22 | Shortened the built-in prompts and moved agent identity out of static instructions to let equivalent sessions share a prompt cache key. | Working tree (uncommitted) |
 | 2026-12-09 | Removed Cogit-specific guidance and the one-time copy of legacy `~/.kh/plugin-transcripts` projections; the generic hook projection is unchanged. | Working tree (uncommitted) |
+| 2027-01-01 | Added multiline and standalone skill selection with a persistent badge for successful loads. | [Selection tests](../internal/projectconfig/test/skill_selection_test.go), [provider and archive test](../cmd/kh/test/project_config_test.go) |
+| 2027-01-01 | Added linked skill directories and replaced `.agent` discovery with a skills-only scan of project `.codex` so shared skills can be reused without indexing private Codex state. | [Release note](../release-notes/2027-01-01.md) |
+| 2027-01-01 | Added separately trusted home hooks so personal preferences and session records can follow a resumed chat without granting project scripts access. | [Lifecycle tests](../cmd/kh/test/codex_home_hooks_test.go) |
 
 ## Inspect
 
+- [Personal hook discovery](../internal/projectconfig/codex_hooks.go), [trust boundaries](../internal/projectconfig/test/codex_hooks_test.go) and [startup, submission, Stop and resume tests](../cmd/kh/test/codex_home_hooks_test.go).
+- Skill discovery tests cover [root precedence and project link boundaries](../internal/projectconfig/test/projectconfig_test.go) and [link retargeting](../internal/projectconfig/test/foundation_test.go).
 - Compact tools: [host registry and facade](../internal/tools/registry.go), [call presentation](../internal/tools/describe.go), [registry/approval/result coverage](../internal/tools/test/registry_test.go).
 - Bootstrap diagnostics: [component accounting](../cmd/kh/bootstrap.go).
 - Configuration: [discovery and context](../internal/projectconfig/projectconfig.go), [slash expansion](../internal/projectconfig/commands.go), [on-demand loading](../internal/projectconfig/tools.go), [local plugins](../internal/projectconfig/plugins.go).

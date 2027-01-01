@@ -190,6 +190,8 @@ func lastLines(s string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
+type noteResponse struct{ Save []save }
+
 type save struct {
 	Kind             string  `json:"kind"`
 	Key              string  `json:"key"`
@@ -248,9 +250,9 @@ func (l *Learner) extract(ctx context.Context, msg, recentContext string, steps 
 	if post {
 		prompt += "\nTool calls this turn, in order:\n" + clip(evidence.String(), 8000) + "\nFinal reply:\n<<<\n" + clip(reply, 6000) + "\n>>>"
 	}
-	var out struct{ Save []save }
+	var out noteResponse
 	if err := l.ask(ctx, system, prompt, &out); err != nil {
-		l.notice("Memory hook failed: extraction unavailable (" + err.Error() + "); no note saved.")
+		l.notice("Memory hook failed: extraction unavailable (" + source + ", " + err.Error() + "); no note saved.")
 		return
 	}
 	seen := shown(cur)
@@ -477,10 +479,11 @@ func (l *Learner) ask(ctx context.Context, system, prompt string, v any) error {
 
 type capture struct{ text strings.Builder }
 
-func (c *capture) Reply(s string) { c.text.WriteString(s) }
-func (c *capture) Query(string)   {}
-func (c *capture) Action(string)  {}
-func (c *capture) Notice(string)  {}
+func (c *capture) Commentary(string) {}
+func (c *capture) Reply(s string)    { c.text.WriteString(s) }
+func (c *capture) Query(string)      {}
+func (c *capture) Action(string)     {}
+func (c *capture) Notice(string)     {}
 
 // clip cuts to at most n bytes on a character boundary.
 func clip(s string, n int) string {
