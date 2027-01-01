@@ -1,29 +1,53 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import {
   Bot,
   Brain,
   Check,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Cpu,
   GraduationCap,
+  KeyRound,
+  Layers,
   Plus,
   RotateCcw,
   Save,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
   X,
 } from 'lucide-react'
-import { fetchConfig, saveConfig } from '../api'
-import type { ConfigPayload, HarnessConfig, ProviderCatalog } from '../types'
+import { fetchConfig, fetchProviders, saveConfig, saveProviderKey } from '../api'
+import {
+  clearProviderImports,
+  isImportChecked,
+  isProviderEnabled,
+  selectAllProviderImports,
+  setProviderEnabled,
+  toggleProviderImport,
+} from '../providerImports'
+import type {
+  ConfigPayload,
+  EcosystemItem,
+  HarnessConfig,
+  ImportFacet,
+  ProviderCatalog,
+  ProviderModuleView,
+} from '../types'
 
 interface SettingsPageProps {
   catalogs: ProviderCatalog[]
+  providers?: ProviderModuleView[]
   initialSection?: SettingsSection
   onSaved?: () => void
+  onProvidersChanged?: () => void
   onError: (msg: string) => void
 }
 
 export type SettingsSection =
   | 'model'
+  | 'providers'
   | 'shell'
   | 'memory'
   | 'learning'
@@ -31,39 +55,66 @@ export type SettingsSection =
 
 const SECTIONS: { id: SettingsSection; label: string; icon: typeof Cpu }[] = [
   { id: 'model', label: 'Model & Provider', icon: Cpu },
+  { id: 'providers', label: 'Providers & Imports', icon: Layers },
   { id: 'shell', label: 'Shell & Approvals', icon: Shield },
   { id: 'memory', label: 'Memory & Retrieval', icon: Brain },
   { id: 'learning', label: 'Background Learning', icon: GraduationCap },
   { id: 'agents', label: 'Agents & Delegation', icon: Bot },
 ]
 
+const FACET_LABELS: Record<ImportFacet, string> = {
+  skills: 'Skills',
+  plugins: 'Plugins',
+  hooks: 'Hooks',
+  rules: 'Rules',
+  mcp: 'MCP',
+}
+
 export function SettingsPage({
   catalogs,
+  providers: initialProviders = [],
   initialSection = 'model',
   onSaved,
+  onProvidersChanged,
   onError,
 }: SettingsPageProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection)
   const [payload, setPayload] = useState<ConfigPayload | null>(null)
   const [draft, setDraft] = useState<HarnessConfig | null>(null)
+  const [providerModules, setProviderModules] = useState<ProviderModuleView[]>(initialProviders)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [savedToast, setSavedToast] = useState(false)
+  const [importsSavedNotice, setImportsSavedNotice] = useState(false)
   const [newSafeCmd, setNewSafeCmd] = useState('')
   const [showRaw, setShowRaw] = useState(false)
+  const [expandedFacets, setExpandedFacets] = useState<Record<string, boolean>>({})
+  const [apiKeyInputs, setApiKeyInputs] = useState<Record<string, string>>({})
+  const [savingKeyId, setSavingKeyId] = useState<string | null>(null)
+  const [savedKeyId, setSavedKeyId] = useState<string | null>(null)
 
   useEffect(() => {
     setSection(initialSection)
   }, [initialSection])
 
   useEffect(() => {
+    if (initialProviders.length > 0 && providerModules.length === 0) {
+      setProviderModules(initialProviders)
+    }
+  }, [initialProviders, providerModules.length])
+
+  useEffect(() => {
     let active = true
     setLoading(true)
-    fetchConfig()
-      .then((res) => {
+    Promise.all([
+      fetchConfig(),
+      fetchProviders().catch(() => initialProviders),
+    ])
+      .then(([cfgRes, provList]) => {
         if (!active) return
-        setPayload(res)
-        setDraft(res.config)
+        setPayload(cfgRes)
+        setDraft(cfgRes.config)
+        setProviderModules(provList)
       })
       .catch((err) => onError(err instanceof Error ? err.message : String(err)))
       .finally(() => {
@@ -79,6 +130,27 @@ export function SettingsPage({
     return JSON.stringify(payload.config) !== JSON.stringify(draft)
   }, [payload, draft])
 
+  const modelProviders = useMemo(() => {
+    const fromModules = providerModules
+      .filter((p) => p.capabilities?.models)
+      .map((p) => ({
+        id: p.id,
+        display_name: p.display_name,
+        capabilities: p.capabilities,
+      }))
+    if (fromModules.length > 0) return fromModules
+    return catalogs.map((c) => ({
+      id: c.id,
+      display_name: c.display_name,
+      capabilities: undefined,
+    }))
+  }, [providerModules, catalogs])
+
+  const selectedProviderMeta = useMemo(() => {
+    if (!draft) return undefined
+    return providerModules.find((p) => p.id === draft.provider)
+  }, [providerModules, draft?.provider])
+
   const providerCatalog = useMemo(() => {
     if (!draft) return undefined
     return catalogs.find((c) => c.id === draft.provider)
@@ -89,32 +161,73 @@ export function SettingsPage({
     return providerCatalog.models.find((m) => m.id === draft.model)
   }, [providerCatalog, draft?.model])
 
+  const supportsEffort = Boolean(selectedProviderMeta?.capabilities?.effort)
+
   const efforts = useMemo(() => {
     if (selectedModelInfo?.supported_efforts?.length) {
       return selectedModelInfo.supported_efforts
     }
-    return ['low', 'medium', 'high', 'xhigh', 'max']
-  }, [selectedModelInfo])
+    const levels = selectedProviderMeta?.capabilities?.effort_levels
+    if (levels && levels.length > 0) {
+      return levels
+    }
+    return ['low', 'medium', 'high']
+  }, [selectedModelInfo, selectedProviderMeta])
 
   const update = <K extends keyof HarnessConfig>(key: K, value: HarnessConfig[K]) => {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev))
   }
 
   const handleSave = async () => {
-    if (!draft) return
+    if (!draft || !payload) return
+    const providersChanged =
+      JSON.stringify(payload.config.providers ?? {}) !== JSON.stringify(draft.providers ?? {})
     setSaving(true)
     try {
       const updated = await saveConfig(draft)
       setPayload(updated)
       setDraft(updated.config)
       setSavedToast(true)
-      setTimeout(() => setSavedToast(false), 2200)
+      setTimeout(() => setSavedToast(false), 2600)
+      if (providersChanged) {
+        setImportsSavedNotice(true)
+      }
+      fetchProviders()
+        .then((list) => setProviderModules(list))
+        .catch(() => {})
       onSaved?.()
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err))
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleSaveApiKey = async (providerId: string) => {
+    const rawKey = (apiKeyInputs[providerId] ?? '').trim()
+    if (!rawKey) return
+    setSavingKeyId(providerId)
+    try {
+      const updatedView = await saveProviderKey(providerId, rawKey)
+      setProviderModules((prev) =>
+        prev.map((p) => (p.id === providerId ? updatedView : p)),
+      )
+      setApiKeyInputs((prev) => ({ ...prev, [providerId]: '' }))
+      setSavedKeyId(providerId)
+      setTimeout(() => {
+        setSavedKeyId((cur) => (cur === providerId ? null : cur))
+      }, 2400)
+      onProvidersChanged?.()
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingKeyId(null)
+    }
+  }
+
+  const toggleFacetExpanded = (providerId: string, facet: ImportFacet) => {
+    const key = `${providerId}:${facet}`
+    setExpandedFacets((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
   const addSafeCommand = () => {
@@ -269,8 +382,14 @@ export function SettingsPage({
                         )
                       }}
                     >
-                      <option value="codex">OpenAI (codex)</option>
-                      <option value="antigravity">Antigravity (agy)</option>
+                      {modelProviders.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.display_name} ({p.id})
+                        </option>
+                      ))}
+                      {!modelProviders.some((p) => p.id === draft.provider) && draft.provider && (
+                        <option value={draft.provider}>{draft.provider}</option>
+                      )}
                     </select>
                   </label>
 
@@ -319,9 +438,11 @@ export function SettingsPage({
                     />
                   </label>
 
-                  {draft.provider === 'codex' && (
+                  {supportsEffort && (
                     <label className="form-field">
-                      <span>Reasoning Effort (OpenAI)</span>
+                      <span>
+                        Reasoning Effort ({selectedProviderMeta?.display_name || draft.provider})
+                      </span>
                       <select
                         value={draft.effort}
                         onChange={(e) => update('effort', e.target.value)}
@@ -355,7 +476,8 @@ export function SettingsPage({
                     <div>
                       <span className="toggle-title">Hosted Web Search</span>
                       <small>
-                        Enable on-demand native hosted search for OpenAI / Antigravity.
+                        Enable on-demand native hosted search when supported by the active
+                        provider.
                       </small>
                     </div>
                     <input
@@ -387,6 +509,312 @@ export function SettingsPage({
                     Kept concise and stable so prompt caching stays warm across sessions (
                     {draft.system.length} chars).
                   </small>
+                </div>
+              </section>
+            )}
+
+            {section === 'providers' && (
+              <section className="settings-card">
+                <h2>Providers &amp; Imports</h2>
+                <p className="card-desc">
+                  Enable or disable registered providers, configure write-only API keys, and
+                  opt in to user-home skills, plugins, hooks, rules, and MCP servers. Every
+                  user-home import starts unchecked by default.
+                </p>
+
+                {importsSavedNotice && (
+                  <div className="provider-notice-banner" role="status">
+                    <Check size={14} />
+                    <span>
+                      Provider import changes saved. <strong>Applies to new sessions.</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn-sm"
+                      onClick={() => setImportsSavedNotice(false)}
+                      title="Dismiss notice"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="provider-cards-list">
+                  {providerModules.map((mod) => {
+                    const enabled = isProviderEnabled(draft.providers, mod.id)
+                    const facets = mod.capabilities?.import_facets ?? []
+                    const keyDraft = apiKeyInputs[mod.id] ?? ''
+                    const accentStyle = mod.accent
+                      ? ({ '--provider-accent': mod.accent } as CSSProperties)
+                      : undefined
+
+                    return (
+                      <div
+                        key={mod.id}
+                        className={`provider-module-card ${enabled ? '' : 'is-disabled'}`}
+                        style={accentStyle}
+                      >
+                        <div className="provider-module-header">
+                          <div className="provider-module-identity">
+                            <span className="provider-accent-dot" />
+                            <div>
+                              <div className="provider-module-title-row">
+                                <h3>{mod.display_name}</h3>
+                                <span className="provider-id-tag">{mod.id}</span>
+                                <span
+                                  className={`provider-auth-badge ${
+                                    mod.auth_status?.configured ? 'is-ok' : 'is-missing'
+                                  }`}
+                                >
+                                  {mod.auth_status?.configured ? 'Configured' : 'Not configured'}
+                                </span>
+                              </div>
+                              <p className="provider-auth-detail">
+                                {mod.auth_status?.detail || 'No auth details reported'}
+                                {mod.auth_status?.source ? (
+                                  <span className="mono-xs"> · {mod.auth_status.source}</span>
+                                ) : null}
+                              </p>
+                            </div>
+                          </div>
+
+                          <label className="provider-enable-toggle">
+                            <span>{enabled ? 'Enabled' : 'Disabled'}</span>
+                            <input
+                              type="checkbox"
+                              checked={enabled}
+                              onChange={(e) =>
+                                update(
+                                  'providers',
+                                  setProviderEnabled(draft.providers, mod.id, e.target.checked),
+                                )
+                              }
+                            />
+                          </label>
+                        </div>
+
+                        {mod.auth_kind === 'api_key' && (
+                          <div className="provider-key-box">
+                            <div className="provider-key-header">
+                              <KeyRound size={13} />
+                              <span>API Key (write-only)</span>
+                              {mod.env_var && (
+                                <code className="provider-env-chip">{mod.env_var}</code>
+                              )}
+                              {savedKeyId === mod.id && (
+                                <span className="status-ok-text">
+                                  <Check size={12} /> Key saved
+                                </span>
+                              )}
+                            </div>
+                            <form
+                              className="inline-add-row"
+                              onSubmit={(e) => {
+                                e.preventDefault()
+                                void handleSaveApiKey(mod.id)
+                              }}
+                            >
+                              <input
+                                type="password"
+                                autoComplete="off"
+                                placeholder={`Enter ${mod.env_var || 'API key'}…`}
+                                value={keyDraft}
+                                onChange={(e) =>
+                                  setApiKeyInputs((prev) => ({
+                                    ...prev,
+                                    [mod.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="submit"
+                                className="secondary-btn"
+                                disabled={!keyDraft.trim() || savingKeyId === mod.id}
+                              >
+                                {savingKeyId === mod.id ? 'Saving…' : 'Save Key'}
+                              </button>
+                            </form>
+                            <small className="muted">
+                              Stored locally and never returned in API responses.
+                            </small>
+                          </div>
+                        )}
+
+                        {facets.length > 0 && (
+                          <div className="provider-facets">
+                            {facets.map((facet) => {
+                              const items: EcosystemItem[] = mod.inventory?.[facet] ?? []
+                              const selectedCount = items.filter((item) =>
+                                isImportChecked(draft.providers, mod.id, facet, item.id),
+                              ).length
+                              const facetKey = `${mod.id}:${facet}`
+                              const isExpanded = Boolean(expandedFacets[facetKey])
+
+                              return (
+                                <div key={facet} className="provider-facet-block">
+                                  <button
+                                    type="button"
+                                    className="provider-facet-trigger"
+                                    aria-expanded={isExpanded}
+                                    onClick={() => toggleFacetExpanded(mod.id, facet)}
+                                  >
+                                    <span className="provider-facet-left">
+                                      {isExpanded ? (
+                                        <ChevronDown size={14} />
+                                      ) : (
+                                        <ChevronRight size={14} />
+                                      )}
+                                      <span className="provider-facet-name">
+                                        {FACET_LABELS[facet]}
+                                      </span>
+                                    </span>
+                                    <span className="provider-facet-count">
+                                      {selectedCount} / {items.length} selected
+                                    </span>
+                                  </button>
+
+                                  {isExpanded && (
+                                    <div className="provider-facet-body">
+                                      {items.length > 0 ? (
+                                        <>
+                                          <div className="provider-facet-actions">
+                                            <button
+                                              type="button"
+                                              className="text-link-btn"
+                                              onClick={() =>
+                                                update(
+                                                  'providers',
+                                                  selectAllProviderImports(
+                                                    draft.providers,
+                                                    mod.id,
+                                                    facet,
+                                                    items,
+                                                  ),
+                                                )
+                                              }
+                                            >
+                                              Select All
+                                            </button>
+                                            <span className="muted">·</span>
+                                            <button
+                                              type="button"
+                                              className="text-link-btn"
+                                              onClick={() =>
+                                                update(
+                                                  'providers',
+                                                  clearProviderImports(
+                                                    draft.providers,
+                                                    mod.id,
+                                                    facet,
+                                                  ),
+                                                )
+                                              }
+                                            >
+                                              Clear
+                                            </button>
+                                          </div>
+
+                                          <div className="provider-import-list">
+                                            {items.map((item) => {
+                                              const checked = isImportChecked(
+                                                draft.providers,
+                                                mod.id,
+                                                facet,
+                                                item.id,
+                                              )
+                                              const showTrust =
+                                                facet === 'hooks' || Boolean(item.trust_id)
+                                              const trustTarget = item.trust_id || item.id
+
+                                              return (
+                                                <label
+                                                  key={item.id}
+                                                  className="provider-import-row"
+                                                >
+                                                  <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={() =>
+                                                      update(
+                                                        'providers',
+                                                        toggleProviderImport(
+                                                          draft.providers,
+                                                          mod.id,
+                                                          facet,
+                                                          item.id,
+                                                        ),
+                                                      )
+                                                    }
+                                                  />
+                                                  <div className="provider-import-meta">
+                                                    <div className="provider-import-title">
+                                                      <span>{item.name || item.id}</span>
+                                                      {item.name && item.name !== item.id && (
+                                                        <code className="provider-item-id">
+                                                          {item.id}
+                                                        </code>
+                                                      )}
+                                                      {showTrust && (
+                                                        <span
+                                                          className={`hook-trust-badge ${
+                                                            item.trusted
+                                                              ? 'is-trusted'
+                                                              : 'is-untrusted'
+                                                          }`}
+                                                        >
+                                                          {item.trusted ? (
+                                                            <>
+                                                              <ShieldCheck size={11} />
+                                                              <span>Trusted</span>
+                                                            </>
+                                                          ) : (
+                                                            <>
+                                                              <ShieldAlert size={11} />
+                                                              <span>Untrusted</span>
+                                                            </>
+                                                          )}
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                    {item.description && (
+                                                      <small className="provider-import-desc">
+                                                        {item.description}
+                                                      </small>
+                                                    )}
+                                                    {item.path && (
+                                                      <small className="mono-xs muted">
+                                                        {item.path}
+                                                      </small>
+                                                    )}
+                                                    {showTrust && !item.trusted && (
+                                                      <div className="hook-trust-hint">
+                                                        Trust via CLI:{' '}
+                                                        <code>
+                                                          kh plugins trust {trustTarget}
+                                                        </code>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </label>
+                                              )
+                                            })}
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <div className="provider-facet-empty">
+                                          No {FACET_LABELS[facet].toLowerCase()} discovered.
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
               </section>
             )}
@@ -677,7 +1105,7 @@ export function SettingsPage({
                           'memory_model',
                           draft.memory_model && draft.memory_model !== 'off'
                             ? draft.memory_model
-                            : 'gpt-6-luna',
+                            : 'gpt-6.2-sol',
                         )
                       }
                     />
@@ -688,6 +1116,26 @@ export function SettingsPage({
                   </label>
                 </div>
 
+                {learningMode !== 'off' && (
+                  <label className="form-field">
+                    <span>Learning Provider</span>
+                    <select
+                      value={draft.memory_provider ?? ''}
+                      onChange={(e) => update('memory_provider', e.target.value)}
+                    >
+                      <option value="">Follow active chat provider</option>
+                      {modelProviders.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.display_name} ({p.id})
+                        </option>
+                      ))}
+                    </select>
+                    <small>
+                      Optional provider override for background memory extraction.
+                    </small>
+                  </label>
+                )}
+
                 {learningMode === 'custom' && (
                   <label className="form-field">
                     <span>Learning Model ID</span>
@@ -696,7 +1144,7 @@ export function SettingsPage({
                       className="mono-input"
                       value={draft.memory_model}
                       onChange={(e) => update('memory_model', e.target.value)}
-                      placeholder="e.g. gpt-6-luna or gemini-helium-low"
+                      placeholder="e.g. gpt-6.2-sol or gemini-helium-low"
                     />
                   </label>
                 )}

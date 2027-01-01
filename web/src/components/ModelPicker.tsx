@@ -1,28 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AlertCircle, ChevronDown, Cpu, RefreshCw, Search } from 'lucide-react'
-import type { ModelInfo, ProviderCatalog } from '../types'
+import type { ModelInfo, ProviderCatalog, ProviderModuleView } from '../types'
 
 interface ModelPickerProps {
   provider: string
   model: string
   running: boolean
   catalogs: ProviderCatalog[]
+  providers?: ProviderModuleView[]
   loading: boolean
   onRefresh: () => Promise<void>
   onSelect: (providerId: string, modelId: string, defaultEffort?: string) => Promise<void>
-}
-
-function providerLabel(id: string): string {
-  switch (id) {
-    case 'codex':
-    case 'openai':
-      return 'OpenAI'
-    case 'antigravity':
-    case 'agy':
-      return 'Antigravity'
-    default:
-      return id || 'OpenAI'
-  }
 }
 
 function formatWindow(tokens?: number): string {
@@ -36,12 +24,13 @@ export function ModelPicker({
   model,
   running,
   catalogs,
+  providers = [],
   loading,
   onRefresh,
   onSelect,
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<string>(provider || 'codex')
+  const [activeTab, setActiveTab] = useState<string>(provider || '')
   const [query, setQuery] = useState('')
   const [customModel, setCustomModel] = useState('')
   const ref = useRef<HTMLDivElement>(null)
@@ -63,11 +52,24 @@ export function ModelPicker({
 
   const effectiveCatalogs = useMemo<ProviderCatalog[]>(() => {
     if (catalogs.length > 0) return catalogs
-    return [
-      { id: 'codex', display_name: 'OpenAI', available: true, models: [] },
-      { id: 'antigravity', display_name: 'Antigravity', available: true, models: [] },
-    ]
-  }, [catalogs])
+    return providers
+      .filter((p) => p.capabilities?.models)
+      .map((p) => ({
+        id: p.id,
+        display_name: p.display_name,
+        available: p.auth_status?.configured ?? true,
+        models: [],
+      }))
+  }, [catalogs, providers])
+
+  const activeProviderMeta = useMemo(() => {
+    const fromProviders = providers.find((p) => p.id === provider)
+    const fromCatalogs = effectiveCatalogs.find((c) => c.id === provider)
+    return {
+      label: fromProviders?.display_name || fromCatalogs?.display_name || provider || 'Provider',
+      accent: fromProviders?.accent,
+    }
+  }, [providers, effectiveCatalogs, provider])
 
   const currentCatalog = useMemo(() => {
     return (
@@ -114,11 +116,18 @@ export function ModelPicker({
         type="button"
         className="topbar-pill model-trigger"
         onClick={() => setOpen((v) => !v)}
-        title={`Provider: ${providerLabel(provider)} · Model: ${model}`}
+        title={`Provider: ${activeProviderMeta.label} · Model: ${model}`}
       >
         <Cpu size={14} />
-        <span className={`provider-chip provider-${provider === 'antigravity' ? 'agy' : 'openai'}`}>
-          {providerLabel(provider)}
+        <span
+          className="provider-chip"
+          style={
+            activeProviderMeta.accent
+              ? ({ '--provider-accent': activeProviderMeta.accent } as CSSProperties)
+              : undefined
+          }
+        >
+          {activeProviderMeta.label}
         </span>
         <span className="model-trigger-name">
           {currentModelInfo?.display_name || model || 'Select model'}
@@ -135,8 +144,8 @@ export function ModelPicker({
                   key={cat.id}
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === cat.id}
-                  className={`provider-tab ${activeTab === cat.id ? 'is-active' : ''}`}
+                  aria-selected={currentCatalog?.id === cat.id}
+                  className={`provider-tab ${currentCatalog?.id === cat.id ? 'is-active' : ''}`}
                   onClick={() => setActiveTab(cat.id)}
                 >
                   <span>{cat.display_name}</span>
@@ -149,7 +158,7 @@ export function ModelPicker({
               className="icon-btn-sm"
               onClick={() => void onRefresh()}
               disabled={loading}
-              title="Refresh models from OpenAI and Antigravity"
+              title="Refresh models from enabled providers"
             >
               <RefreshCw size={13} className={loading ? 'spin' : ''} />
             </button>
@@ -217,18 +226,20 @@ export function ModelPicker({
             className="custom-model-form"
             onSubmit={(e) => {
               e.preventDefault()
-              void handlePick(currentCatalog.id, customModel)
+              if (currentCatalog) {
+                void handlePick(currentCatalog.id, customModel)
+              }
             }}
           >
             <input
               type="text"
-              placeholder={`Custom ${currentCatalog?.display_name} model ID…`}
+              placeholder={`Custom ${currentCatalog?.display_name || ''} model ID…`}
               value={customModel}
               onChange={(e) => setCustomModel(e.target.value)}
             />
             <button
               type="submit"
-              disabled={!customModel.trim() || (switchingProvider && running)}
+              disabled={!currentCatalog || !customModel.trim() || (switchingProvider && running)}
             >
               Set
             </button>

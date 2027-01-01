@@ -5,6 +5,7 @@ import type {
   MemoryNoteView,
   MemoryOverviewPayload,
   ProviderCatalog,
+  ProviderModuleView,
   SessionSummary,
   SSEEvent,
   StateSnapshot,
@@ -42,6 +43,18 @@ export async function fetchModels(refresh = false): Promise<ProviderCatalog[]> {
   const url = refresh ? '/api/models?refresh=1' : '/api/models'
   const res = await jsonFetch<{ providers: ProviderCatalog[] }>(url)
   return res.providers ?? []
+}
+
+export async function fetchProviders(): Promise<ProviderModuleView[]> {
+  const res = await jsonFetch<{ providers: ProviderModuleView[] }>('/api/providers')
+  return res.providers ?? []
+}
+
+export function saveProviderKey(id: string, apiKey: string): Promise<ProviderModuleView> {
+  return jsonFetch<ProviderModuleView>(`/api/providers/${encodeURIComponent(id)}/key`, {
+    method: 'POST',
+    body: JSON.stringify({ api_key: apiKey }),
+  })
 }
 
 export function sendMessage(text: string, imageDataUrl?: string): Promise<{ ok: boolean }> {

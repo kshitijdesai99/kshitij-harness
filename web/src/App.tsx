@@ -25,6 +25,7 @@ import {
   compactSession,
   deleteSession,
   fetchModels,
+  fetchProviders,
   fetchState,
   forkSession,
   listSessions,
@@ -47,6 +48,7 @@ import { StatsPage } from './components/StatsPage'
 import { WorkersDrawer } from './components/WorkersDrawer'
 import type {
   ProviderCatalog,
+  ProviderModuleView,
   SessionSummary,
   SSEEvent,
   StateSnapshot,
@@ -210,6 +212,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [workersOpen, setWorkersOpen] = useState(false)
   const [catalogs, setCatalogs] = useState<ProviderCatalog[]>([])
+  const [providers, setProviders] = useState<ProviderModuleView[]>([])
   const [loadingModels, setLoadingModels] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<string | null>(null)
   const [showJumpBottom, setShowJumpBottom] = useState(false)
@@ -264,6 +267,15 @@ export function App() {
     }
   }, [])
 
+  const loadProviders = useCallback(async () => {
+    try {
+      const list = await fetchProviders()
+      setProviders(list)
+    } catch {
+      // keep existing providers if fetch fails
+    }
+  }, [])
+
   const loadSessions = useCallback(async () => {
     try {
       const list = await listSessions()
@@ -283,6 +295,7 @@ export function App() {
       })
       .catch((err) => showError(err instanceof Error ? err.message : String(err)))
     void loadModels(false)
+    void loadProviders()
     void loadSessions()
     return subscribeEvents(
       (ev) => {
@@ -314,7 +327,7 @@ export function App() {
       },
       (ok) => setConnected(ok),
     )
-  }, [showError, loadModels, loadSessions])
+  }, [showError, loadModels, loadProviders, loadSessions])
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current
@@ -362,6 +375,7 @@ export function App() {
   }
 
   const supportedEfforts = useMemo(() => {
+    if (!state?.provider_capabilities?.effort) return []
     for (const cat of catalogs) {
       if (cat.id === state?.provider) {
         const found = cat.models.find((m) => m.id === state?.model)
@@ -370,8 +384,9 @@ export function App() {
         }
       }
     }
-    return ['low', 'medium', 'high']
-  }, [catalogs, state?.provider, state?.model])
+    const levels = state.provider_capabilities.effort_levels
+    return levels && levels.length > 0 ? levels : ['low', 'medium', 'high']
+  }, [catalogs, state?.provider, state?.model, state?.provider_capabilities])
 
   const handleEffortChange = async (effort: string) => {
     try {
@@ -500,18 +515,18 @@ export function App() {
         <div className="topbar-right">
           {/* Provider & Model Selector */}
           <ModelPicker
-            provider={state?.provider || 'codex'}
+            provider={state?.provider || ''}
             model={state?.model || ''}
             running={Boolean(state?.running)}
             catalogs={catalogs}
+            providers={providers}
             loading={loadingModels}
             onRefresh={() => loadModels(true)}
             onSelect={handleModelSelect}
           />
 
-          {/* Reasoning Effort (OpenAI only; Antigravity encodes effort in the model) */}
-          {(state?.provider === 'codex' || state?.provider === 'openai') &&
-            supportedEfforts.length > 0 && (
+          {/* Reasoning Effort (gated on provider capabilities) */}
+          {state?.provider_capabilities?.effort && supportedEfforts.length > 0 && (
               <select
                 className="effort-select"
                 aria-label="Reasoning effort"
@@ -593,9 +608,16 @@ export function App() {
         {page === 'settings' ? (
           <SettingsPage
             catalogs={catalogs}
+            providers={providers}
             initialSection={settingsSection}
             onSaved={() => {
               fetchState().then(setState).catch(() => {})
+              void loadProviders()
+              void loadModels(true)
+            }}
+            onProvidersChanged={() => {
+              void loadProviders()
+              void loadModels(true)
             }}
             onError={showError}
           />

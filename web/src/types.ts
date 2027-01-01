@@ -80,6 +80,72 @@ export interface ModelInfo {
   supported_efforts?: string[]
 }
 
+export type ImportFacet = 'skills' | 'plugins' | 'hooks' | 'rules' | 'mcp'
+
+export type AuthKind = 'oauth' | 'cli' | 'api_key' | 'none'
+
+export interface AuthStatus {
+  configured: boolean
+  source?: string
+  detail?: string
+}
+
+export interface ProviderCapabilities {
+  models: boolean
+  effort: boolean
+  web_search: boolean
+  title_generation: boolean
+  effort_levels?: string[]
+  import_facets?: ImportFacet[]
+}
+
+export interface EcosystemItem {
+  id: string
+  name: string
+  facet: ImportFacet
+  path?: string
+  description?: string
+  trust_id?: string
+  trusted?: boolean
+  meta?: Record<string, string>
+}
+
+export interface EcosystemInventory {
+  skills?: EcosystemItem[]
+  plugins?: EcosystemItem[]
+  hooks?: EcosystemItem[]
+  rules?: EcosystemItem[]
+  mcp?: EcosystemItem[]
+}
+
+export interface ProviderImports {
+  skills?: string[]
+  plugins?: string[]
+  hooks?: string[]
+  rules?: string[]
+  mcp?: string[]
+}
+
+export interface ProviderConfig {
+  enabled?: boolean
+  default_model?: string
+  base_url?: string
+  api_key_env?: string
+  imports?: ProviderImports
+}
+
+export interface ProviderModuleView {
+  id: string
+  display_name: string
+  accent?: string
+  auth_kind: AuthKind
+  env_var?: string
+  auth_status: AuthStatus
+  capabilities: ProviderCapabilities
+  config: ProviderConfig
+  inventory: EcosystemInventory
+}
+
 export interface ProviderCatalog {
   id: string
   display_name: string
@@ -109,6 +175,7 @@ export interface StateSnapshot {
   repo: string
   git_branch?: string
   provider: string
+  provider_capabilities?: ProviderCapabilities
   model: string
   effort: 'low' | 'medium' | 'high' | string
   auto: boolean
@@ -142,6 +209,7 @@ export interface HarnessConfig {
   output_cap: number
   safe: string[]
   auto: boolean
+  memory_provider?: string
   memory_model: string
   summary_max_tokens: number
   top_instructions: number
@@ -153,6 +221,7 @@ export interface HarnessConfig {
   memory_embedding_url: string
   memory_embedding_model: string
   memory_reranker_url: string
+  providers?: Record<string, ProviderConfig>
 }
 
 export interface ConfigPayload {
