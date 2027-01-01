@@ -26,9 +26,33 @@ func TestDiscoverOpenAI(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	writeFile(t, home, ".codex/skills/my-skill/SKILL.md", "---\nname: my-skill\ndescription: OpenAI test skill\n---\nBody\n")
+	writeFile(t, home, ".codex/skills/.system/sys-skill/SKILL.md", "---\nname: sys-skill\ndescription: System test skill\n---\nSys body\n")
+	writeFile(t, home, ".codex/skills/.system/my-skill/SKILL.md", "---\nname: my-skill\ndescription: Duplicate system skill\n---\nDup\n")
+	writeFile(t, home, ".codex/skills/.system/.codex-system-skills.marker", "marker\n")
+
+	// Versioned plugins under ~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/
+	writeFile(t, home, ".codex/plugins/cache/openai-curated-remote/templates/0.1.2/.codex-plugin/plugin.json", `{"name":"templates","description":"Old version"}`)
+	writeFile(t, home, ".codex/plugins/cache/openai-curated-remote/templates/0.1.10/.codex-plugin/plugin.json", `{"name":"templates","description":"Latest templates plugin"}`)
+	writeFile(t, home, ".codex/plugins/cache/openai-curated-remote/templates/0.1.10/skills/doc/SKILL.md", "---\nname: doc\ndescription: Doc\n---\n")
+	writeFile(t, home, ".codex/plugins/cache/openai-bundled/templates/1.0.0/.codex-plugin/plugin.json", `{"name":"templates","description":"Bundled templates plugin"}`)
+
 	writeFile(t, home, ".codex/AGENTS.md", "# OpenAI global rules\n")
 	writeFile(t, home, ".codex/hooks/finish.sh", "#!/bin/sh\necho ok\n")
 	writeFile(t, home, ".codex/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/bin/sh \"$HOME/.codex/hooks/finish.sh\""}]}]}}`)
+	writeFile(t, home, ".codex/config.toml", `
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "/usr/local/bin/node_repl"
+args = ["--stdio"]
+startup_timeout_sec = 120
+
+[mcp_servers.node_repl.env]
+NODE_ENV = "production"
+
+[mcp_servers."remote.docs"]
+url = "https://mcp.example.com/docs"
+`)
 
 	mod, ok := backend.Get("openai")
 	if !ok {
@@ -37,17 +61,45 @@ func TestDiscoverOpenAI(t *testing.T) {
 	if mod.Discover == nil {
 		t.Fatal("expected openai module to wire Discover")
 	}
+	hasPluginsFacet := false
+	for _, f := range mod.Capabilities.ImportFacets {
+		if f == backend.FacetPlugins {
+			hasPluginsFacet = true
+			break
+		}
+	}
+	if !hasPluginsFacet {
+		t.Fatalf("expected openai ImportFacets to include plugins, got: %+v", mod.Capabilities.ImportFacets)
+	}
 
 	inv, err := mod.Discover(context.Background(), "")
 	if err != nil {
 		t.Fatalf("Discover(openai) error: %v", err)
 	}
 
-	if len(inv.Skills) != 1 || inv.Skills[0].ID != "my-skill" || inv.Skills[0].Facet != backend.FacetSkills {
+	if len(inv.Skills) != 2 || inv.Skills[0].ID != "my-skill" || inv.Skills[1].ID != "sys-skill" {
 		t.Fatalf("unexpected openai skills: %+v", inv.Skills)
 	}
 	if inv.Skills[0].Description != "OpenAI test skill" {
-		t.Fatalf("unexpected skill description: %q", inv.Skills[0].Description)
+		t.Fatalf("expected user skill to win dedup over .system skill, got: %q", inv.Skills[0].Description)
+	}
+	if inv.Skills[1].Description != "System test skill" || inv.Skills[1].Facet != backend.FacetSkills {
+		t.Fatalf("unexpected system skill: %+v", inv.Skills[1])
+	}
+
+	if len(inv.Plugins) != 2 {
+		t.Fatalf("expected 2 openai plugins, got: %+v", inv.Plugins)
+	}
+	if inv.Plugins[0].ID != "templates@openai-bundled" || inv.Plugins[1].ID != "templates@openai-curated-remote" {
+		t.Fatalf("unexpected openai plugin IDs: %+v", inv.Plugins)
+	}
+	curated := inv.Plugins[1]
+	wantRoot, _ := filepath.EvalSymlinks(filepath.Join(home, ".codex/plugins/cache/openai-curated-remote/templates/0.1.10"))
+	if curated.Path != wantRoot || curated.Meta["bundle_dir"] != wantRoot {
+		t.Fatalf("expected latest plugin root %q for Path and bundle_dir, got Path=%q Meta=%+v", wantRoot, curated.Path, curated.Meta)
+	}
+	if curated.Description != "Latest templates plugin" {
+		t.Fatalf("unexpected plugin description: %q", curated.Description)
 	}
 
 	if len(inv.Rules) != 1 || inv.Rules[0].Name != "AGENTS.md" || inv.Rules[0].Facet != backend.FacetRules {
@@ -56,6 +108,16 @@ func TestDiscoverOpenAI(t *testing.T) {
 
 	if len(inv.Hooks) != 1 || inv.Hooks[0].ID != "codex-home" || inv.Hooks[0].TrustID == "" || inv.Hooks[0].Facet != backend.FacetHooks {
 		t.Fatalf("unexpected openai hooks: %+v", inv.Hooks)
+	}
+
+	wantConfigTOML, _ := filepath.EvalSymlinks(filepath.Join(home, ".codex/config.toml"))
+	if len(inv.MCP) != 2 || inv.MCP[0].ID != "node_repl" || inv.MCP[1].ID != "remote.docs" {
+		t.Fatalf("unexpected openai MCP servers: %+v", inv.MCP)
+	}
+	for _, m := range inv.MCP {
+		if m.Facet != backend.FacetMCP || m.Path != wantConfigTOML {
+			t.Fatalf("unexpected openai MCP item: %+v (want Path=%q)", m, wantConfigTOML)
+		}
 	}
 }
 
@@ -69,6 +131,8 @@ func TestDiscoverAgy(t *testing.T) {
 	writeFile(t, home, ".gemini/config/skills/solo/SKILL.md", "---\nname: solo\ndescription: Solo skill\n---\n")
 	writeFile(t, home, ".gemini/antigravity/builtin/skills/builtin-skill/SKILL.md", "---\nname: builtin-skill\ndescription: Builtin skill\n---\n")
 	writeFile(t, home, ".gemini/GEMINI.md", "# Gemini global rules\n")
+	writeFile(t, home, ".gemini/config/mcp.json", `{"mcpServers":{"shared":{"command":"echo","args":["from-mcp"]}}}`)
+	writeFile(t, home, ".gemini/config/mcp_config.json", `{"mcpServers":{"shared":{"command":"echo","args":["dup"]},"agy-mcp":{"url":"https://mcp.example.com/agy"}}}`)
 
 	mod, ok := backend.Get("agy")
 	if !ok {
@@ -106,6 +170,10 @@ func TestDiscoverAgy(t *testing.T) {
 
 	if len(inv.Hooks) != 0 {
 		t.Fatalf("expected agy hooks to be empty in this phase, got: %+v", inv.Hooks)
+	}
+
+	if len(inv.MCP) != 2 || inv.MCP[0].ID != "agy-mcp" || inv.MCP[1].ID != "shared" {
+		t.Fatalf("unexpected agy MCP servers: %+v", inv.MCP)
 	}
 }
 

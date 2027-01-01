@@ -31,7 +31,7 @@ func registerBuiltins(r *Registry) {
 			Effort:       true,
 			WebSearch:    true,
 			EffortLevels: []string{"low", "medium", "high"},
-			ImportFacets: []Facet{FacetSkills, FacetHooks, FacetRules, FacetMCP},
+			ImportFacets: []Facet{FacetSkills, FacetPlugins, FacetHooks, FacetRules, FacetMCP},
 		},
 		NewClient: func(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
 			return codex.New(c, ts, out), nil

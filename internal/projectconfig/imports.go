@@ -207,6 +207,20 @@ func (l *loader) loadSelectedMCP(item SelectedImport) {
 	if !ok {
 		return
 	}
+	if strings.HasSuffix(strings.ToLower(resolved), ".toml") {
+		servers := ParseCodexMCPTOML(data)
+		server, ok := servers[targetName]
+		if !ok {
+			return
+		}
+		if strings.TrimSpace(server.Command) == "" && strings.TrimSpace(server.URL) == "" {
+			l.warn(resolved, "MCP server "+targetName+" has neither command nor URL")
+			return
+		}
+		server.Dir = parent
+		l.config.Servers[targetName] = server
+		return
+	}
 	var values map[string]json.RawMessage
 	if err := json.Unmarshal(data, &values); err != nil {
 		l.warn(resolved, "invalid JSON: "+err.Error())

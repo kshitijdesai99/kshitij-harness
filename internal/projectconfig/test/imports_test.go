@@ -347,3 +347,94 @@ func TestResolveWithOptionsTracksSelectedCodexHooks(t *testing.T) {
 		t.Fatalf("expected hook TrustID to change after script edit: before=%q after=%+v", snap1.Config.Hooks[0].TrustID, snap3.Config.Hooks)
 	}
 }
+
+func TestOptInCodexConfigTOMLMCPServer(t *testing.T) {
+	home := t.TempDir()
+	repoDir := filepath.Join(home, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tomlPath := write(t, home, ".codex/config.toml", `
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "/usr/local/bin/node_repl"
+args = [
+  "--stdio",
+  "--fast",
+]
+startup_timeout_sec = 120
+
+[mcp_servers.node_repl.env]
+NODE_ENV = "production"
+API_MODE = 'strict'
+
+[mcp_servers.unselected_srv]
+url = "https://example.com/ignored"
+`)
+
+	opts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{
+				Provider: "openai",
+				ID:       "node_repl",
+				Name:     "node_repl",
+				Path:     tomlPath,
+				Facet:    "mcp",
+			},
+		},
+	}
+
+	cache := projectconfig.NewFoundationCache()
+	ctx := context.Background()
+
+	snap1, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #1 error: %v", err)
+	}
+	srv, ok := snap1.Config.Servers["node_repl"]
+	if !ok {
+		t.Fatalf("expected selected TOML MCP server 'node_repl' to load, got servers=%+v warnings=%v", snap1.Config.Servers, snap1.Config.Warnings)
+	}
+	if _, ok := snap1.Config.Servers["unselected_srv"]; ok {
+		t.Fatal("expected unselected TOML MCP server NOT to load")
+	}
+	if srv.Command != "/usr/local/bin/node_repl" {
+		t.Fatalf("Command = %q, want /usr/local/bin/node_repl", srv.Command)
+	}
+	if len(srv.Args) != 2 || srv.Args[0] != "--stdio" || srv.Args[1] != "--fast" {
+		t.Fatalf("Args = %+v, want [--stdio --fast]", srv.Args)
+	}
+	if srv.Env["NODE_ENV"] != "production" || srv.Env["API_MODE"] != "strict" {
+		t.Fatalf("Env = %+v, want NODE_ENV=production API_MODE=strict", srv.Env)
+	}
+
+	// Unchanged config.toml should hit cache.
+	snap2, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #2 error: %v", err)
+	}
+	if !snap2.Hit {
+		t.Fatalf("expected cache hit for unchanged config.toml, got Hit=false reason=%q", snap2.Reason)
+	}
+
+	// Editing config.toml should invalidate cache and load updated server args.
+	write(t, home, ".codex/config.toml", `
+[mcp_servers.node_repl]
+command = "/usr/local/bin/node_repl"
+args = ["--updated"]
+`)
+	snap3, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #3 error: %v", err)
+	}
+	if snap3.Hit || snap3.Reason != "sources_changed" {
+		t.Fatalf("expected invalidation after config.toml edit, got Hit=%v reason=%q", snap3.Hit, snap3.Reason)
+	}
+	if got := snap3.Config.Servers["node_repl"].Args; len(got) != 1 || got[0] != "--updated" {
+		t.Fatalf("updated Args = %+v, want [--updated]", got)
+	}
+}

@@ -50,12 +50,14 @@ func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error
 	}
 	inv.Rules = append(inv.Rules, scanRulesDir(filepath.Join(configRoot, "rules"))...)
 
-	// MCP servers: ~/.gemini/mcp.json, ~/.gemini/.mcp.json, ~/.gemini/config/mcp.json.
+	// MCP servers: ~/.gemini/mcp.json, ~/.gemini/.mcp.json, ~/.gemini/config/mcp.json,
+	// and ~/.gemini/config/mcp_config.json.
 	seenMCP := map[string]bool{}
 	for _, path := range []string{
 		filepath.Join(geminiRoot, "mcp.json"),
 		filepath.Join(geminiRoot, ".mcp.json"),
 		filepath.Join(configRoot, "mcp.json"),
+		filepath.Join(configRoot, "mcp_config.json"),
 	} {
 		for _, item := range scanMCPFile(path) {
 			if seenMCP[item.ID] {
