@@ -28,6 +28,7 @@ type Hook struct {
 	Timeout      time.Duration
 	RequiresNode bool
 	TrustID      string
+	Protocol     string `json:",omitempty"`
 	ScriptPath   string `json:",omitempty"`
 	ScriptDigest string `json:",omitempty"`
 }
@@ -174,6 +175,114 @@ func (l *loader) parsePluginHooks(root, identity, source string, data []byte) []
 	return hooks
 }
 
+// DiscoverPluginBundleHooks inspects a plugin bundle's hooks.json and
+// hooks/hooks.json declarations without executing anything and returns
+// normalized hooks with their deterministic TrustID.
+func DiscoverPluginBundleHooks(bundleDir, identity string) ([]Hook, []string) {
+	resolved, err := filepath.EvalSymlinks(bundleDir)
+	if err != nil {
+		return nil, nil
+	}
+	l := &loader{config: &Config{}}
+	l.loadSelectedPluginHooks(resolved, identity)
+	return l.config.Hooks, l.config.Warnings
+}
+
+func (l *loader) loadSelectedPluginHooks(root, identity string) {
+	var hooks []Hook
+	rootHooksPath := filepath.Join(root, "hooks.json")
+	if _, err := l.lstat(rootHooksPath); err == nil {
+		if err := l.safePath(rootHooksPath, root); err != nil {
+			l.warn(rootHooksPath, "unsafe plugin hooks file")
+		} else if data, ok := l.read(rootHooksPath); ok {
+			hooks = append(hooks, l.parseAntigravityPluginHooks(root, identity, rootHooksPath, data)...)
+		}
+	}
+	stdHooksPath := filepath.Join(root, "hooks", "hooks.json")
+	if _, err := l.lstat(stdHooksPath); err == nil {
+		if err := l.safePath(stdHooksPath, root); err != nil {
+			l.warn(stdHooksPath, "unsafe plugin hooks file")
+		} else if data, ok := l.read(stdHooksPath); ok {
+			hooks = append(hooks, l.parsePluginHooks(root, identity, stdHooksPath, data)...)
+		}
+	}
+	if len(hooks) == 0 {
+		return
+	}
+	if len(hooks) > maxPluginHooks {
+		l.warn(root, "plugin hooks exceed 256 declarations; skipped")
+		return
+	}
+	encoded, _ := json.Marshal(struct {
+		Root, Identity string
+		Hooks          []Hook
+	}{root, identity, hooks})
+	id := digest(encoded)
+	for i := range hooks {
+		hooks[i].TrustID = id
+	}
+	l.config.Hooks = append(l.config.Hooks, hooks...)
+}
+
+func (l *loader) parseAntigravityPluginHooks(root, identity, source string, data []byte) []Hook {
+	var object map[string]json.RawMessage
+	if json.Unmarshal(data, &object) != nil || object == nil {
+		l.warn(source, "invalid plugin hooks JSON object")
+		return nil
+	}
+	if _, ok := object["hooks"]; ok {
+		return l.parsePluginHooks(root, identity, source, data)
+	}
+	groups := make([]string, 0, len(object))
+	for group := range object {
+		groups = append(groups, group)
+	}
+	sort.Strings(groups)
+	var hooks []Hook
+	for _, groupName := range groups {
+		var groupEvents map[string]json.RawMessage
+		if json.Unmarshal(object[groupName], &groupEvents) != nil || groupEvents == nil {
+			l.warn(source, "invalid plugin hook group "+groupName)
+			continue
+		}
+		events := make([]string, 0, len(groupEvents))
+		for event := range groupEvents {
+			events = append(events, event)
+		}
+		sort.Strings(events)
+		for _, rawEvent := range events {
+			event := rawEvent
+			switch rawEvent {
+			case "PreInvocation":
+				event = "UserPromptSubmit"
+			case "SessionStart", "UserPromptSubmit", "Stop", "PreToolUse", "SessionEnd":
+			default:
+				l.warn(source, "unsupported plugin hook event "+rawEvent)
+				continue
+			}
+			var declarations []json.RawMessage
+			if json.Unmarshal(groupEvents[rawEvent], &declarations) != nil || declarations == nil {
+				l.warn(source, "invalid plugin hook declarations for "+rawEvent)
+				continue
+			}
+			for _, raw := range declarations {
+				hook, err := parsePluginHook(raw)
+				if err != nil {
+					l.warn(source, "unsupported plugin hook: "+err.Error())
+					continue
+				}
+				hook.Event = event
+				hook.Plugin = identity
+				hook.PluginRoot = root
+				hook.Source = source
+				hook.Protocol = "antigravity"
+				hooks = append(hooks, hook)
+			}
+		}
+	}
+	return hooks
+}
+
 func parsePluginHook(raw json.RawMessage) (Hook, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
@@ -181,7 +290,7 @@ func parsePluginHook(raw json.RawMessage) (Hook, error) {
 	}
 	for key := range fields {
 		switch key {
-		case "type", "command", "args", "argv", "timeout", "env", "requiresNode":
+		case "type", "command", "args", "argv", "timeout", "env", "requiresNode", "powershell", "shell", "async":
 		default:
 			return Hook{}, fmt.Errorf("unknown command field %s", key)
 		}
@@ -194,9 +303,13 @@ func parsePluginHook(raw json.RawMessage) (Hook, error) {
 		Timeout      *float64          `json:"timeout"`
 		Env          map[string]string `json:"env"`
 		RequiresNode bool              `json:"requiresNode"`
+		Async        *bool             `json:"async"`
 	}
 	if json.Unmarshal(raw, &declaration) != nil {
 		return Hook{}, fmt.Errorf("invalid command/args/argv/timeout/env metadata")
+	}
+	if declaration.Async != nil && *declaration.Async {
+		return Hook{}, fmt.Errorf("async hooks are not supported")
 	}
 	if declaration.Type != "command" {
 		return Hook{}, fmt.Errorf("only type command is supported")

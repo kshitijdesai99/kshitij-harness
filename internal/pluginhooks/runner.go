@@ -138,6 +138,11 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 				HookSpecificOutput struct {
 					AdditionalContext string `json:"additionalContext"`
 				} `json:"hookSpecificOutput"`
+				InjectSteps []struct {
+					SystemMessage *struct {
+						SystemMessage string `json:"systemMessage"`
+					} `json:"systemMessage"`
+				} `json:"injectSteps"`
 			}
 			if len(bytes.TrimSpace(result)) == 0 {
 				return
@@ -152,6 +157,11 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 			for _, s := range []string{response.AdditionalContext, response.HookSpecificOutput.AdditionalContext} {
 				if s != "" {
 					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "additionalContext", s})
+				}
+			}
+			for _, step := range response.InjectSteps {
+				if step.SystemMessage != nil && step.SystemMessage.SystemMessage != "" {
+					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", step.SystemMessage.SystemMessage})
 				}
 			}
 		}()
@@ -217,11 +227,17 @@ func (r Runner) runOne(ctx context.Context, h projectconfig.Hook, in Input, data
 	for k, v := range r.Environment(in, h.PluginRoot) {
 		env[k] = v
 	}
+	if h.Protocol == "antigravity" {
+		env["PLUGIN_ROOT"] = h.PluginRoot
+	}
 	// Expand only compatibility placeholders. Shell variables and substitutions
 	// must remain shell syntax (not be consumed by os.Expand).
 	expand := func(s string) string {
 		for k, v := range r.Environment(in, h.PluginRoot) {
 			s = strings.ReplaceAll(s, "${"+k+"}", v)
+		}
+		if h.PluginRoot != "" {
+			s = strings.ReplaceAll(s, "${PLUGIN_ROOT}", h.PluginRoot)
 		}
 		return s
 	}
@@ -260,7 +276,34 @@ func (r Runner) runOne(ctx context.Context, h projectconfig.Hook, in Input, data
 		}
 	}
 	cmd.Dir = in.Cwd
-	cmd.Stdin = bytes.NewReader(data)
+	stdinData := data
+	if h.Protocol == "antigravity" {
+		if h.PluginRoot != "" {
+			cmd.Dir = h.PluginRoot
+		}
+		eventName := in.Event
+		if eventName == UserPromptSubmit {
+			eventName = "PreInvocation"
+		}
+		agPayload, err := json.Marshal(struct {
+			HookEventName  string `json:"hookEventName"`
+			ConversationID string `json:"conversationId"`
+			InvocationNum  int    `json:"invocationNum"`
+			LastUserInput  string `json:"lastUserInput,omitempty"`
+			Cwd            string `json:"cwd,omitempty"`
+		}{
+			HookEventName:  eventName,
+			ConversationID: sanitizeAntigravityConversationID(in.SessionID),
+			InvocationNum:  0,
+			LastUserInput:  in.Prompt,
+			Cwd:            in.Cwd,
+		})
+		if err != nil {
+			return nil, "encode antigravity hook input: " + err.Error()
+		}
+		stdinData = agPayload
+	}
+	cmd.Stdin = bytes.NewReader(stdinData)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -296,4 +339,23 @@ func (r Runner) runOne(ctx context.Context, h projectconfig.Hook, in Input, data
 		return nil, fmt.Sprintf("hook command failed: %v", err)
 	}
 	return stdout.b.Bytes(), ""
+}
+
+func sanitizeAntigravityConversationID(id string) string {
+	var b strings.Builder
+	b.Grow(len(id))
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "kh_session"
+	}
+	if b.Len() > 100 {
+		return b.String()[:100]
+	}
+	return b.String()
 }

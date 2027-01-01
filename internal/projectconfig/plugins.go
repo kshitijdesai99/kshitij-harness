@@ -377,7 +377,11 @@ func (l *loader) pluginMCP(data []byte, root, namespace, path string) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	replace := func(value string) string { return strings.ReplaceAll(value, "${CLAUDE_PLUGIN_ROOT}", root) }
+	replace := func(value string) string {
+		value = strings.ReplaceAll(value, "${CLAUDE_PLUGIN_ROOT}", root)
+		value = strings.ReplaceAll(value, "${PLUGIN_ROOT}", root)
+		return value
+	}
 	for _, name := range names {
 		var server Server
 		if strings.TrimSpace(name) == "" || json.Unmarshal(declarations[name], &server) != nil || server.Command == "" && server.URL == "" {

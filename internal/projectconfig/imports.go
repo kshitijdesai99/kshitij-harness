@@ -166,8 +166,27 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 		}
 	}
 
+	// Load plugin nested commands (<bundleDir>/commands/*.md).
+	commandsDir := filepath.Join(resolved, "commands")
+	if info, err := l.lstat(commandsDir); err == nil && info.IsDir() {
+		if entries, err := l.readDir(commandsDir); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") || sensitive(name) || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+					continue
+				}
+				if strings.ToLower(filepath.Ext(name)) == ".md" {
+					key := strings.TrimSuffix(name, filepath.Ext(name))
+					l.command(key, filepath.Join(commandsDir, name))
+					if _, ok := l.config.Commands[key]; ok {
+						l.config.commandRoots[key] = resolved
+					}
+				}
+			}
+		}
+	}
+
 	// Load plugin nested rules (<bundleDir>/rules/*.{md,txt,rst,adoc}).
-	// Plugin hooks.json files are intentionally ignored in this phase.
 	rulesDir := filepath.Join(resolved, "rules")
 	if info, err := l.lstat(rulesDir); err == nil && info.IsDir() {
 		if entries, err := l.readDir(rulesDir); err == nil {
@@ -183,6 +202,26 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 			}
 		}
 	}
+
+	identity := strings.TrimSpace(item.ID)
+	if identity == "" {
+		identity = strings.TrimSpace(item.Name)
+	}
+	if identity == "" {
+		identity = filepath.Base(resolved)
+	}
+	namespace := strings.TrimSpace(item.Name)
+	if namespace == "" {
+		namespace = identity
+	}
+
+	// Load plugin MCP servers (<bundleDir>/.mcp.json and <bundleDir>/mcp.json).
+	for _, mcpName := range []string{".mcp.json", "mcp.json"} {
+		l.pluginMCPFile(filepath.Join(resolved, mcpName), resolved, resolved, namespace)
+	}
+
+	// Load plugin hooks (<bundleDir>/hooks.json and <bundleDir>/hooks/hooks.json).
+	l.loadSelectedPluginHooks(resolved, identity)
 }
 
 func (l *loader) loadSelectedMCP(item SelectedImport) {

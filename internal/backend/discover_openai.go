@@ -42,7 +42,8 @@ func DiscoverOpenAI(ctx context.Context, homeDir string) (EcosystemInventory, er
 	}
 
 	// Plugins: ~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/ (or unversioned).
-	inv.Plugins = append(inv.Plugins, scanCodexPluginCache(filepath.Join(codexRoot, "plugins", "cache"))...)
+	grants, _ := projectconfig.LoadHookTrust(filepath.Join(home, ".kh", "plugin-trust.json"))
+	inv.Plugins = append(inv.Plugins, scanCodexPluginCache(filepath.Join(codexRoot, "plugins", "cache"), grants)...)
 
 	// Rules: ~/.codex/AGENTS.md and ~/.codex/rules/*.md.
 	if item, ok := scanRuleFile(filepath.Join(codexRoot, "AGENTS.md")); ok {
@@ -94,7 +95,7 @@ func DiscoverOpenAI(ctx context.Context, homeDir string) (EcosystemInventory, er
 	return inv, nil
 }
 
-func scanCodexPluginCache(cacheDir string) []EcosystemItem {
+func scanCodexPluginCache(cacheDir string, grants map[string]bool) []EcosystemItem {
 	marketplaces, err := os.ReadDir(cacheDir)
 	if err != nil {
 		return nil
@@ -168,14 +169,19 @@ func scanCodexPluginCache(cacheDir string) []EcosystemItem {
 				meta["version"] = versionName
 			}
 
-			items = append(items, EcosystemItem{
+			item := EcosystemItem{
 				ID:          id,
 				Name:        displayName,
 				Facet:       FacetPlugins,
 				Path:        bundleDir,
 				Description: description,
 				Meta:        meta,
-			})
+			}
+			if hooks, _ := projectconfig.DiscoverPluginBundleHooks(bundleDir, id); len(hooks) > 0 {
+				item.TrustID = hooks[0].TrustID
+				item.Trusted = grants[item.TrustID]
+			}
+			items = append(items, item)
 		}
 	}
 	return items
@@ -212,7 +218,11 @@ func isCodexPluginRoot(dir string) bool {
 	}
 	return dirExists(filepath.Join(dir, "skills")) ||
 		dirExists(filepath.Join(dir, "rules")) ||
-		dirExists(filepath.Join(dir, "commands"))
+		dirExists(filepath.Join(dir, "commands")) ||
+		fileExists(filepath.Join(dir, "hooks.json")) ||
+		fileExists(filepath.Join(dir, "hooks", "hooks.json")) ||
+		fileExists(filepath.Join(dir, ".mcp.json")) ||
+		fileExists(filepath.Join(dir, "mcp.json"))
 }
 
 func readCodexPluginManifest(bundleDir, fallbackName string) (string, string) {

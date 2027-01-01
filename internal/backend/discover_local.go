@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"kh/internal/projectconfig"
 )
 
 const maxDiscoverRead = 64 * 1024
@@ -48,12 +50,13 @@ func DiscoverLocal(ctx context.Context, homeDir string) (EcosystemInventory, err
 	}
 
 	// Plugins from ~/.claude/plugins and ~/.agents/plugins.
+	grants, _ := projectconfig.LoadHookTrust(filepath.Join(home, ".kh", "plugin-trust.json"))
 	seenPlugins := map[string]bool{}
 	for _, dir := range []string{
 		filepath.Join(home, ".claude", "plugins"),
 		filepath.Join(home, ".agents", "plugins"),
 	} {
-		for _, item := range scanPluginsDir(dir) {
+		for _, item := range scanPluginsDir(dir, grants) {
 			if seenPlugins[item.ID] {
 				continue
 			}

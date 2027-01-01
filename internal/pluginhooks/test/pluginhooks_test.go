@@ -228,3 +228,58 @@ func TestProjectionRejectsUnsafePaths(t *testing.T) {
 		t.Fatal("accepted file symlink")
 	}
 }
+
+func TestRunnerAntigravityProtocol(t *testing.T) {
+	plugRoot := t.TempDir()
+	scriptsDir := filepath.Join(plugRoot, "scripts")
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(scriptsDir, "hook.py")
+	script := `#!/usr/bin/env python3
+import json, os, sys
+payload = json.load(sys.stdin)
+assert payload["hookEventName"] == "PreInvocation", payload
+assert payload["conversationId"] == "20270101-155035_123456000", payload
+assert payload["invocationNum"] == 0, payload
+assert payload["lastUserInput"] == "hello world", payload
+assert payload["cwd"] == os.environ["CLAUDE_PROJECT_DIR"], payload
+assert os.environ["PLUGIN_ROOT"] == os.environ["CLAUDE_PLUGIN_ROOT"], os.environ
+assert os.path.realpath(os.getcwd()) == os.path.realpath(os.environ["PLUGIN_ROOT"]), (os.getcwd(), os.environ["PLUGIN_ROOT"])
+print(json.dumps({
+    "injectSteps": [
+        {"systemMessage": {"systemMessage": "step one context"}},
+        {"systemMessage": {"systemMessage": "step two context"}}
+    ]
+}))
+`
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cwd := t.TempDir()
+	in := pluginhooks.Input{
+		Event:     pluginhooks.UserPromptSubmit,
+		SessionID: "20270101-155035.123456000",
+		Cwd:       cwd,
+		Prompt:    "hello world",
+	}
+	h := projectconfig.Hook{
+		Event:      pluginhooks.UserPromptSubmit,
+		Plugin:     "kshitij-workflow",
+		PluginRoot: plugRoot,
+		Protocol:   "antigravity",
+		Command:    "/bin/sh",
+		Args:       []string{"-c", "python3 ./scripts/hook.py"},
+	}
+	got := (pluginhooks.Runner{}).Run(context.Background(), []projectconfig.Hook{h}, in)
+	if len(got.Diagnostics) > 0 {
+		t.Fatalf("unexpected diagnostics: %v", got.Diagnostics)
+	}
+	if len(got.Context) != 2 || got.Context[0].Text != "step one context" || got.Context[1].Text != "step two context" {
+		t.Fatalf("unexpected context: %+v", got.Context)
+	}
+	if got.Context[0].Plugin != "kshitij-workflow" || got.Context[0].Event != pluginhooks.UserPromptSubmit || got.Context[0].Kind != "systemMessage" {
+		t.Fatalf("unexpected context metadata: %+v", got.Context[0])
+	}
+}

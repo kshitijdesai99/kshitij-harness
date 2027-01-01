@@ -98,8 +98,172 @@ func TestOptInSelectedItemsAndAgyPluginBundle(t *testing.T) {
 	if !strings.Contains(cfg.Prompt, "PLUGIN_RULE_SENTINEL") {
 		t.Fatalf("expected plugin rule to be loaded in Prompt, got: %q", cfg.Prompt)
 	}
-	if len(cfg.Hooks) != 0 {
-		t.Fatalf("expected agy plugin hooks.json to be ignored, got hooks=%+v", cfg.Hooks)
+	if len(cfg.Hooks) != 1 || cfg.Hooks[0].Event != "Stop" || cfg.Hooks[0].TrustID == "" {
+		t.Fatalf("expected agy plugin hooks.json to be loaded with TrustID, got hooks=%+v", cfg.Hooks)
+	}
+}
+
+func TestOptInAgyPluginAntigravityHooks(t *testing.T) {
+	home := t.TempDir()
+	repoDir := filepath.Join(home, "work", "my-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	plugDir := filepath.Join(home, ".gemini", "config", "plugins", "kshitij-workflow")
+	write(t, plugDir, "plugin.json", `{"name":"kshitij-workflow"}`)
+	write(t, plugDir, "hooks.json", `{
+  "mode-nudge": {
+    "PreInvocation": [
+      { "type": "command", "command": "/usr/bin/python3 -I ./scripts/mode_nudge.py", "timeout": 5 }
+    ]
+  },
+  "session-workspace": {
+    "SessionStart": [
+      { "type": "command", "command": "/usr/bin/python3 -I ./scripts/session_workspace.py", "timeout": 5 }
+    ],
+    "PreInvocation": [
+      { "type": "command", "command": "/usr/bin/python3 -I ./scripts/session_workspace.py", "timeout": 5 }
+    ],
+    "Stop": [
+      { "type": "command", "command": "/usr/bin/python3 -I ./scripts/session_workspace.py", "timeout": 5 }
+    ]
+  }
+}`)
+
+	opts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{
+				Provider:  "agy",
+				ID:        "kshitij-workflow",
+				Name:      "kshitij-workflow",
+				Path:      filepath.Join(plugDir, "plugin.json"),
+				Facet:     "plugins",
+				BundleDir: plugDir,
+			},
+		},
+	}
+
+	cfg1, err := projectconfig.LoadWithOptions(repoDir, opts)
+	if err != nil {
+		t.Fatalf("LoadWithOptions #1 error: %v", err)
+	}
+	if len(cfg1.Hooks) != 4 {
+		t.Fatalf("expected 4 antigravity hooks, got %d: %+v warnings=%v", len(cfg1.Hooks), cfg1.Hooks, cfg1.Warnings)
+	}
+
+	events := map[string]int{}
+	trustID := cfg1.Hooks[0].TrustID
+	if trustID == "" {
+		t.Fatal("expected non-empty TrustID")
+	}
+	for _, h := range cfg1.Hooks {
+		events[h.Event]++
+		if h.Protocol != "antigravity" {
+			t.Fatalf("expected Protocol=antigravity, got %q for %+v", h.Protocol, h)
+		}
+		if h.Plugin != "kshitij-workflow" {
+			t.Fatalf("expected Plugin=kshitij-workflow, got %q", h.Plugin)
+		}
+		if h.TrustID != trustID {
+			t.Fatalf("expected shared TrustID %q, got %q", trustID, h.TrustID)
+		}
+	}
+	if events["SessionStart"] != 1 || events["UserPromptSubmit"] != 2 || events["Stop"] != 1 {
+		t.Fatalf("unexpected mapped events: %+v", events)
+	}
+
+	// Deterministic TrustID across reloads and DiscoverPluginBundleHooks.
+	cfg2, err := projectconfig.LoadWithOptions(repoDir, opts)
+	if err != nil {
+		t.Fatalf("LoadWithOptions #2 error: %v", err)
+	}
+	if len(cfg2.Hooks) != 4 || cfg2.Hooks[0].TrustID != trustID {
+		t.Fatalf("expected deterministic TrustID %q, got %+v", trustID, cfg2.Hooks)
+	}
+	discovered, _ := projectconfig.DiscoverPluginBundleHooks(plugDir, "kshitij-workflow")
+	if len(discovered) != 4 || discovered[0].TrustID != trustID {
+		t.Fatalf("expected DiscoverPluginBundleHooks TrustID %q, got %+v", trustID, discovered)
+	}
+}
+
+func TestOptInOpenAIPluginMCPAndHooks(t *testing.T) {
+	home := t.TempDir()
+	repoDir := filepath.Join(home, "work", "my-repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	plugDir := filepath.Join(home, ".codex", "plugins", "cache", "local", "superpowers", "1.0.0")
+	write(t, plugDir, ".codex-plugin/plugin.json", `{"name":"superpowers"}`)
+	write(t, plugDir, ".mcp.json", `{
+  "mcpServers": {
+    "helper": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/helper",
+      "args": ["--root", "${PLUGIN_ROOT}"]
+    }
+  }
+}`)
+	write(t, plugDir, "hooks/hooks.json", `{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" session-start",
+            "powershell": "& \"${CLAUDE_PLUGIN_ROOT}/hooks/run-hook.cmd\" session-start",
+            "shell": "bash",
+            "async": false
+          }
+        ]
+      }
+    ]
+  }
+}`)
+
+	cfg, err := projectconfig.LoadWithOptions(repoDir, projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{
+				Provider:  "openai",
+				ID:        "superpowers@local",
+				Name:      "superpowers",
+				Path:      plugDir,
+				Facet:     "plugins",
+				BundleDir: plugDir,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("LoadWithOptions error: %v", err)
+	}
+
+	srv, ok := cfg.Servers["superpowers:helper"]
+	if !ok {
+		t.Fatalf("expected MCP server superpowers:helper, got servers=%+v warnings=%v", cfg.Servers, cfg.Warnings)
+	}
+	resolvedPlugDir, err := filepath.EvalSymlinks(plugDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srv.Command != filepath.Join(resolvedPlugDir, "bin", "helper") {
+		t.Fatalf("Command = %q, want %q", srv.Command, filepath.Join(resolvedPlugDir, "bin", "helper"))
+	}
+	if len(srv.Args) != 2 || srv.Args[0] != "--root" || srv.Args[1] != resolvedPlugDir {
+		t.Fatalf("Args = %+v, want [--root %s]", srv.Args, resolvedPlugDir)
+	}
+
+	if len(cfg.Hooks) != 1 {
+		t.Fatalf("expected 1 hook from hooks/hooks.json, got %+v warnings=%v", cfg.Hooks, cfg.Warnings)
+	}
+	h := cfg.Hooks[0]
+	if h.Event != "SessionStart" || h.Matcher != "startup|clear|compact" || h.Plugin != "superpowers@local" || h.TrustID == "" || h.Protocol != "" {
+		t.Fatalf("unexpected hook: %+v", h)
 	}
 }
 

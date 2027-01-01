@@ -189,7 +189,11 @@ func pluginCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	foundation, err := projectconfig.Resolve(ctx, cwd)
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	foundation, err := resolveProjectFoundation(ctx, cfg, cwd)
 	if err != nil {
 		return err
 	}

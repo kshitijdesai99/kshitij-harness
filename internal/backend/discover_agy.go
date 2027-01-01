@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"kh/internal/projectconfig"
 )
 
 // DiscoverAgy scans user-home Antigravity/Gemini ecosystem assets under ~/.gemini.
-// Plugin hooks.json files are intentionally ignored in this phase; selecting a plugin
-// loads its nested skills and rules as a bundle.
 func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error) {
 	if err := ctx.Err(); err != nil {
 		return EcosystemInventory{}, err
@@ -22,10 +22,11 @@ func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error
 
 	geminiRoot := filepath.Join(home, ".gemini")
 	configRoot := filepath.Join(geminiRoot, "config")
+	grants, _ := projectconfig.LoadHookTrust(filepath.Join(home, ".kh", "plugin-trust.json"))
 	var inv EcosystemInventory
 
 	// Plugins: ~/.gemini/config/plugins/<name>/
-	inv.Plugins = append(inv.Plugins, scanPluginsDir(filepath.Join(configRoot, "plugins"))...)
+	inv.Plugins = append(inv.Plugins, scanPluginsDir(filepath.Join(configRoot, "plugins"), grants)...)
 
 	// Standalone skills (separate from plugin skills): ~/.gemini/config/skills,
 	// ~/.gemini/skills, and ~/.gemini/antigravity/builtin/skills.
@@ -73,7 +74,7 @@ func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error
 	return inv, nil
 }
 
-func scanPluginsDir(dir string) []EcosystemItem {
+func scanPluginsDir(dir string, grants map[string]bool) []EcosystemItem {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -128,11 +129,11 @@ func scanPluginsDir(dir string) []EcosystemItem {
 			}
 		}
 
-		if !hasManifest && !dirExists(filepath.Join(bundleDir, "skills")) && !dirExists(filepath.Join(bundleDir, "rules")) && !dirExists(filepath.Join(bundleDir, "commands")) {
+		if !hasManifest && !dirExists(filepath.Join(bundleDir, "skills")) && !dirExists(filepath.Join(bundleDir, "rules")) && !dirExists(filepath.Join(bundleDir, "commands")) && !fileExists(filepath.Join(bundleDir, "hooks.json")) && !fileExists(filepath.Join(bundleDir, "hooks", "hooks.json")) && !fileExists(filepath.Join(bundleDir, ".mcp.json")) && !fileExists(filepath.Join(bundleDir, "mcp.json")) {
 			continue
 		}
 
-		items = append(items, EcosystemItem{
+		item := EcosystemItem{
 			ID:          name,
 			Name:        displayName,
 			Facet:       FacetPlugins,
@@ -141,7 +142,12 @@ func scanPluginsDir(dir string) []EcosystemItem {
 			Meta: map[string]string{
 				"bundle_dir": bundleDir,
 			},
-		})
+		}
+		if hooks, _ := projectconfig.DiscoverPluginBundleHooks(bundleDir, name); len(hooks) > 0 {
+			item.TrustID = hooks[0].TrustID
+			item.Trusted = grants[item.TrustID]
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -149,4 +155,9 @@ func scanPluginsDir(dir string) []EcosystemItem {
 func dirExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+func fileExists(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }

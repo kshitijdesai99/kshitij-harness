@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"kh/internal/backend"
+	"kh/internal/projectconfig"
 )
 
 func writeFile(t *testing.T, root, rel, content string) string {
@@ -259,5 +260,50 @@ func TestDiscoverLocal(t *testing.T) {
 	}
 	if len(inv.MCP) != 1 || inv.MCP[0].ID != "local-fs" || inv.MCP[0].Facet != backend.FacetMCP {
 		t.Fatalf("unexpected local mcp: %+v", inv.MCP)
+	}
+}
+
+func TestDiscoverPluginHooksTrustStatus(t *testing.T) {
+	home := t.TempDir()
+
+	agyPlug := filepath.Join(home, ".gemini", "config", "plugins", "kshitij-workflow")
+	writeFile(t, agyPlug, "plugin.json", `{"name":"kshitij-workflow"}`)
+	writeFile(t, agyPlug, "hooks.json", `{"mode-nudge":{"PreInvocation":[{"type":"command","command":"true","timeout":5}]}}`)
+
+	openaiPlug := filepath.Join(home, ".codex", "plugins", "cache", "local", "superpowers", "1.0.0")
+	writeFile(t, openaiPlug, ".codex-plugin/plugin.json", `{"name":"superpowers"}`)
+	writeFile(t, openaiPlug, "hooks/hooks.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`)
+
+	agyInv, err := backend.DiscoverAgy(context.Background(), home)
+	if err != nil {
+		t.Fatalf("DiscoverAgy error: %v", err)
+	}
+	if len(agyInv.Plugins) != 1 || agyInv.Plugins[0].TrustID == "" || agyInv.Plugins[0].Trusted {
+		t.Fatalf("expected untrusted agy plugin with TrustID, got %+v", agyInv.Plugins)
+	}
+
+	openaiInv, err := backend.DiscoverOpenAI(context.Background(), home)
+	if err != nil {
+		t.Fatalf("DiscoverOpenAI error: %v", err)
+	}
+	if len(openaiInv.Plugins) != 1 || openaiInv.Plugins[0].TrustID == "" || openaiInv.Plugins[0].Trusted {
+		t.Fatalf("expected untrusted openai plugin with TrustID, got %+v", openaiInv.Plugins)
+	}
+
+	trustPath := filepath.Join(home, ".kh", "plugin-trust.json")
+	if err := projectconfig.SetHookTrust(trustPath, agyInv.Plugins[0].TrustID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := projectconfig.SetHookTrust(trustPath, openaiInv.Plugins[0].TrustID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	agyInv, err = backend.DiscoverAgy(context.Background(), home)
+	if err != nil || len(agyInv.Plugins) != 1 || !agyInv.Plugins[0].Trusted {
+		t.Fatalf("expected trusted agy plugin after SetHookTrust, got %+v err=%v", agyInv.Plugins, err)
+	}
+	openaiInv, err = backend.DiscoverOpenAI(context.Background(), home)
+	if err != nil || len(openaiInv.Plugins) != 1 || !openaiInv.Plugins[0].Trusted {
+		t.Fatalf("expected trusted openai plugin after SetHookTrust, got %+v err=%v", openaiInv.Plugins, err)
 	}
 }
