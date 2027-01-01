@@ -414,3 +414,82 @@ func TestOpenRouterSaveLoadRestoresModelWhenEmpty(t *testing.T) {
 		t.Fatalf("restored model = %q, want %q", after, "anthropic/claude-3.5-sonnet")
 	}
 }
+
+func TestOpenRouterGenerateTitle(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test-title-key")
+	t.Setenv("PATH", t.TempDir())
+
+	var mu sync.Mutex
+	var requests []map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		requests = append(requests, body)
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"gen-title\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\\\"Fix Login Bug.\\\"\\nExtra details\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	baseCfg := config.Defaults
+	baseCfg.Provider = "openrouter"
+	baseCfg.Model = "openai/gpt-4o-mini"
+	baseCfg.MemoryProvider = "openai"
+	baseCfg.MemoryModel = "gpt-5.4"
+	baseCfg.Providers = map[string]config.ProviderConfig{
+		"openrouter": {
+			BaseURL:      srv.URL,
+			DefaultModel: "anthropic/claude-3.5-haiku",
+		},
+	}
+
+	title, err := openrouter.GenerateTitle(context.Background(), baseCfg, "Fix the login redirect bug in auth.go")
+	if err != nil {
+		t.Fatalf("GenerateTitle returned error: %v", err)
+	}
+	if title != "Fix Login Bug" {
+		t.Fatalf("GenerateTitle = %q, want %q", title, "Fix Login Bug")
+	}
+
+	memCfg := baseCfg
+	memCfg.MemoryProvider = "openrouter"
+	memCfg.MemoryModel = "google/gemini-2.5-flash"
+	if _, err := openrouter.GenerateTitle(context.Background(), memCfg, "Fix the login redirect bug"); err != nil {
+		t.Fatalf("GenerateTitle with memory model returned error: %v", err)
+	}
+
+	fallbackCfg := baseCfg
+	fallbackCfg.Model = ""
+	fallbackCfg.MemoryProvider = ""
+	fallbackCfg.MemoryModel = "off"
+	if _, err := openrouter.GenerateTitle(context.Background(), fallbackCfg, "Fix the login redirect bug"); err != nil {
+		t.Fatalf("GenerateTitle with default model returned error: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 3 {
+		t.Fatalf("len(requests) = %d, want 3", len(requests))
+	}
+	wantModels := []string{"openai/gpt-4o-mini", "google/gemini-2.5-flash", "anthropic/claude-3.5-haiku"}
+	for i, wantModel := range wantModels {
+		if got, _ := requests[i]["model"].(string); got != wantModel {
+			t.Fatalf("request %d model = %q, want %q", i, got, wantModel)
+		}
+		if _, hasTools := requests[i]["tools"]; hasTools {
+			t.Fatalf("request %d unexpectedly sent tools: %#v", i, requests[i]["tools"])
+		}
+	}
+}

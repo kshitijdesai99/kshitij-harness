@@ -28,7 +28,7 @@ type ProviderModule struct {
 	SaveAPIKey           func(key string) error
 	AuthStatus           func(ctx context.Context, cfg config.ProviderConfig) AuthStatus
 	NormalizeModelEffort func(model, effort string) (string, string)
-	GenerateTitle        func(ctx context.Context, firstUserText string) (string, error)
+	GenerateTitle        func(ctx context.Context, cfg config.Config, firstUserText string) (string, error)
 	Discover             func(ctx context.Context, cwd string) (EcosystemInventory, error)
 }
 
@@ -206,7 +206,7 @@ func (r *Registry) Catalogs(ctx context.Context, cfg config.Config) []provider.P
 func (r *Registry) GenerateTitle(ctx context.Context, cfg config.Config, firstUserText string) (string, error) {
 	if m, ok := r.Get(cfg.Provider); ok && m.Capabilities.TitleGeneration && m.GenerateTitle != nil {
 		if cfg.ProviderSettings(m.ID, m.Aliases...).IsEnabled() {
-			return m.GenerateTitle(ctx, firstUserText)
+			return m.GenerateTitle(ctx, cfg, firstUserText)
 		}
 	}
 	for _, m := range r.List() {
@@ -216,7 +216,7 @@ func (r *Registry) GenerateTitle(ctx context.Context, cfg config.Config, firstUs
 		if !cfg.ProviderSettings(m.ID, m.Aliases...).IsEnabled() {
 			continue
 		}
-		return m.GenerateTitle(ctx, firstUserText)
+		return m.GenerateTitle(ctx, cfg, firstUserText)
 	}
 	return "", fmt.Errorf("no enabled provider supports title generation")
 }

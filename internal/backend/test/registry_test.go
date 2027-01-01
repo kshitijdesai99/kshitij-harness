@@ -2,6 +2,11 @@ package test
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -124,7 +129,7 @@ func TestRegistryNormalizeModelEffortAndTitle(t *testing.T) {
 		Capabilities: backend.Capabilities{
 			TitleGeneration: true,
 		},
-		GenerateTitle: func(ctx context.Context, firstUserText string) (string, error) {
+		GenerateTitle: func(ctx context.Context, cfg config.Config, firstUserText string) (string, error) {
 			return "Fallback Title", nil
 		},
 	})
@@ -134,19 +139,20 @@ func TestRegistryNormalizeModelEffortAndTitle(t *testing.T) {
 		Capabilities: backend.Capabilities{
 			TitleGeneration: true,
 		},
-		GenerateTitle: func(ctx context.Context, firstUserText string) (string, error) {
-			return "Active Title", nil
+		GenerateTitle: func(ctx context.Context, cfg config.Config, firstUserText string) (string, error) {
+			return "Active Title:" + cfg.Model, nil
 		},
 	})
 
 	cfg := config.Defaults
 	cfg.Provider = "active-title"
+	cfg.Model = "m-test"
 	title, err := reg.GenerateTitle(context.Background(), cfg, "fix login bug")
 	if err != nil {
 		t.Fatalf("GenerateTitle active error: %v", err)
 	}
-	if title != "Active Title" {
-		t.Fatalf("GenerateTitle active = %q, want %q", title, "Active Title")
+	if title != "Active Title:m-test" {
+		t.Fatalf("GenerateTitle active = %q, want %q", title, "Active Title:m-test")
 	}
 
 	cfg.Provider = "no-title"
@@ -156,6 +162,72 @@ func TestRegistryNormalizeModelEffortAndTitle(t *testing.T) {
 	}
 	if title != "Fallback Title" {
 		t.Fatalf("GenerateTitle fallback = %q, want %q", title, "Fallback Title")
+	}
+}
+
+func TestRegistryGenerateTitleUsesActiveProviderWithoutAgyFallback(t *testing.T) {
+	for _, id := range []string{"openrouter", "openai"} {
+		mod, ok := backend.Get(id)
+		if !ok {
+			t.Fatalf("backend.Get(%q) returned ok=false", id)
+		}
+		if !mod.Capabilities.TitleGeneration || mod.GenerateTitle == nil {
+			t.Fatalf("provider %q missing native TitleGeneration capability or callback", id)
+		}
+	}
+
+	binDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "agy-invoked")
+	agyStub := filepath.Join(binDir, "agy")
+	if err := os.WriteFile(agyStub, []byte("#!/bin/sh\ntouch "+marker+"\necho '{\"status\":\"SUCCESS\",\"response\":\"Agy Fallback Title\"}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test-registry-title")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"gen-reg\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"OpenRouter Native Title\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	orCfg := config.Defaults
+	orCfg.Provider = "openrouter"
+	orCfg.Model = "openai/gpt-4o-mini"
+	orCfg.Providers = map[string]config.ProviderConfig{
+		"openrouter": {BaseURL: srv.URL},
+	}
+
+	title, err := backend.GenerateTitle(context.Background(), orCfg, "Refactor auth middleware")
+	if err != nil {
+		t.Fatalf("backend.GenerateTitle(openrouter) error: %v", err)
+	}
+	if title != "OpenRouter Native Title" {
+		t.Fatalf("backend.GenerateTitle(openrouter) = %q, want %q", title, "OpenRouter Native Title")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("expected agy CLI not to be invoked for openrouter, marker stat err=%v", err)
+	}
+
+	// An error from the active provider must not fall back to agy CLI.
+	t.Setenv("OPENROUTER_API_KEY", "")
+	if _, err := backend.GenerateTitle(context.Background(), orCfg, "Refactor auth middleware"); err == nil {
+		t.Fatal("expected error when openrouter key is missing, got nil")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("expected agy CLI not to be invoked on openrouter error, marker stat err=%v", err)
+	}
+
+	// OpenAI (including alias codex) must route to codex without invoking agy CLI.
+	oaiCfg := config.Defaults
+	oaiCfg.Provider = "codex"
+	if _, err := backend.GenerateTitle(context.Background(), oaiCfg, "Refactor auth middleware"); err == nil {
+		t.Fatal("expected openai auth error with empty HOME, got nil")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("expected agy CLI not to be invoked for openai, marker stat err=%v", err)
 	}
 }
 

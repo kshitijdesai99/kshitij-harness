@@ -27,11 +27,12 @@ func registerBuiltins(r *Registry) {
 		AuthKind:     AuthOAuth,
 		DefaultModel: "gpt-6-luna",
 		Capabilities: Capabilities{
-			Models:       true,
-			Effort:       true,
-			WebSearch:    true,
-			EffortLevels: []string{"low", "medium", "high"},
-			ImportFacets: []Facet{FacetSkills, FacetPlugins, FacetHooks, FacetRules, FacetMCP},
+			Models:          true,
+			Effort:          true,
+			WebSearch:       true,
+			TitleGeneration: true,
+			EffortLevels:    []string{"low", "medium", "high"},
+			ImportFacets:    []Facet{FacetSkills, FacetPlugins, FacetHooks, FacetRules, FacetMCP},
 		},
 		NewClient: func(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
 			return codex.New(c, ts, out), nil
@@ -55,6 +56,7 @@ func registerBuiltins(r *Registry) {
 				Detail:     "Run kh login openai",
 			}
 		},
+		GenerateTitle: codex.GenerateTitle,
 		Discover: func(ctx context.Context, homeDir string) (EcosystemInventory, error) {
 			return DiscoverOpenAI(ctx, homeDir)
 		},
@@ -110,7 +112,9 @@ func registerBuiltins(r *Registry) {
 			}
 			return model, effort
 		},
-		GenerateTitle: antigravity.GenerateTitle,
+		GenerateTitle: func(ctx context.Context, _ config.Config, firstUserText string) (string, error) {
+			return antigravity.GenerateTitle(ctx, firstUserText)
+		},
 		Discover: func(ctx context.Context, homeDir string) (EcosystemInventory, error) {
 			return DiscoverAgy(ctx, homeDir)
 		},
@@ -123,8 +127,10 @@ func registerBuiltins(r *Registry) {
 		AuthKind:    AuthAPIKey,
 		EnvVar:      openrouter.DefaultEnvVar,
 		Capabilities: Capabilities{
-			Models: true,
+			Models:          true,
+			TitleGeneration: true,
 		},
+		GenerateTitle: openrouter.GenerateTitle,
 		NewClient: func(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
 			return openrouter.New(c, c.ProviderSettings("openrouter"), ts, out), nil
 		},
