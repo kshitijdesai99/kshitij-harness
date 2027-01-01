@@ -165,7 +165,9 @@ func TestNoteResponseRequiresOneSaveArray(t *testing.T) {
 		`{"save":null}`:                 "missing save array",
 		`{"save":"private"}`:            "incorrect JSON field type",
 		`{"save":[]} {"save":[]}`:       "ambiguous JSON response",
+		`{"save":[]} []`:                "ambiguous JSON response",
 		"```json\n[{\"save\":[]}]\n```": "expected JSON object",
+		"```json\n[]\n```":              "expected JSON object",
 	} {
 		c := &calls{}
 		l := learn.New(open(t), repo, "", model(c, func(string, string) string { return reply }), 10000)
@@ -174,5 +176,66 @@ func TestNoteResponseRequiresOneSaveArray(t *testing.T) {
 		if len(c.prompts) != 2 || !strings.Contains(got, "pre-hook, "+reason+" after retry") || strings.Contains(got, "private") {
 			t.Errorf("expected two attempts with %s, got %q", reason, got)
 		}
+	}
+}
+
+func TestAskAllowsBracketedProseAroundSingleJSONObject(t *testing.T) {
+	cases := []struct {
+		name  string
+		reply string
+	}{
+		{name: "leading_tag", reply: `[pre-hook] {"save":[]}`},
+		{name: "leading_markdown_link", reply: "See [notes](https://example.com):\n```json\n{\"save\":[]}\n```"},
+		{name: "trailing_bracket_note", reply: "{\"save\":[]}\n[no durable notes]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			n := 0
+			m := model(&calls{}, func(string, string) string {
+				n++
+				return tc.reply
+			})
+			var out struct{ Save []string }
+			if err := learn.Ask(context.Background(), m, "system", "prompt", &out); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if n != 1 || out.Save == nil || len(out.Save) != 0 {
+				t.Fatalf("calls=%d out=%+v", n, out)
+			}
+		})
+	}
+}
+
+func TestNoteResponseRetryReinforcesObjectWrapperOnBareArray(t *testing.T) {
+	c := &calls{}
+	var retrySystem string
+	n := 0
+	m := func(system string, out provider.Output) (provider.Provider, error) {
+		n++
+		if n == 2 {
+			retrySystem = system
+		}
+		return &fake{out: out, system: system, answer: func(system, prompt string) string {
+			c.prompts = append(c.prompts, prompt)
+			if n == 1 {
+				return "[]"
+			}
+			return `{"save":[]}`
+		}}, nil
+	}
+	l := learn.New(open(t), repo, "", m, 10000)
+	l.Message("just checking")
+	notices := l.Close(5 * time.Second)
+	for _, notice := range notices {
+		if strings.Contains(notice, "failed") {
+			t.Fatalf("unexpected failure notice: %s", notice)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("expected 2 attempts, got %d", n)
+	}
+	_, retrySuffix, ok := strings.Cut(retrySystem, "Your previous reply could not be used")
+	if !ok || !strings.Contains(retrySuffix, `{"save":[]}`) || !strings.Contains(retrySuffix, "not a bare JSON array") {
+		t.Fatalf("retry prompt did not reinforce object wrapper: %q", retrySuffix)
 	}
 }

@@ -43,7 +43,15 @@ func Ask(ctx context.Context, model Model, system, prompt string, v any) error {
 			return requestError(ctx, "canceled", err)
 		}
 		if attempt == 1 {
-			system += "\n\nYour previous reply could not be used (" + reason + "). Return exactly one JSON object matching the requested fields and types. Use valid JSON escaping, including doubled backslashes for LaTeX. No commentary, Markdown, or additional objects."
+			retryHint := "Return exactly one JSON object matching the requested fields and types. Use valid JSON escaping, including doubled backslashes for LaTeX. No commentary, Markdown, or additional objects."
+			if reason == "expected JSON object" {
+				if _, ok := dst.Interface().(*noteResponse); ok {
+					retryHint = `Return exactly one JSON object with a top-level "save" array (for example {"save":[]}), not a bare JSON array or scalar. Use valid JSON escaping, including doubled backslashes for LaTeX. No commentary, Markdown, or additional objects.`
+				} else {
+					retryHint = "Return exactly one JSON object (starting with '{', not a bare JSON array or scalar) matching the requested fields and types. Use valid JSON escaping, including doubled backslashes for LaTeX. No commentary, Markdown, or additional objects."
+				}
+			}
+			system += "\n\nYour previous reply could not be used (" + reason + "). " + retryHint
 		}
 		out := &capture{}
 		p, err := model(system, out)
@@ -77,12 +85,9 @@ func decodeReply(text string, dst reflect.Value) string {
 	if !strings.HasPrefix(text, "{") && json.Valid([]byte(text)) {
 		return "expected JSON object"
 	}
-	start := strings.IndexAny(text, "[{")
-	if start < 0 {
-		return "missing JSON object"
-	}
-	if text[start] != '{' {
-		return "expected JSON object"
+	start, reason := findJSONObjectStart(text)
+	if reason != "" {
+		return reason
 	}
 	decoder := json.NewDecoder(strings.NewReader(text[start:]))
 	decoded := reflect.New(dst.Elem().Type())
@@ -93,7 +98,7 @@ func decodeReply(text string, dst reflect.Value) string {
 		}
 		return "malformed JSON"
 	}
-	if strings.ContainsAny(text[start+int(decoder.InputOffset()):], "{}[]") {
+	if hasTrailingJSON(text[start+int(decoder.InputOffset()):]) {
 		return "ambiguous JSON response"
 	}
 	if notes, ok := decoded.Interface().(*noteResponse); ok && notes.Save == nil {
@@ -101,4 +106,45 @@ func decodeReply(text string, dst reflect.Value) string {
 	}
 	dst.Elem().Set(decoded.Elem())
 	return ""
+}
+
+func findJSONObjectStart(text string) (int, string) {
+	for i := 0; i < len(text); {
+		rel := strings.IndexAny(text[i:], "[{")
+		if rel < 0 {
+			return -1, "missing JSON object"
+		}
+		pos := i + rel
+		if text[pos] == '{' {
+			return pos, ""
+		}
+		if isJSONArrayPrefix(text[pos:]) {
+			return -1, "expected JSON object"
+		}
+		i = pos + 1
+	}
+	return -1, "missing JSON object"
+}
+
+func hasTrailingJSON(tail string) bool {
+	if strings.ContainsAny(tail, "{}") {
+		return true
+	}
+	for i := 0; i < len(tail); {
+		rel := strings.IndexByte(tail[i:], '[')
+		if rel < 0 {
+			return false
+		}
+		pos := i + rel
+		if isJSONArrayPrefix(tail[pos:]) {
+			return true
+		}
+		i = pos + 1
+	}
+	return false
+}
+
+func isJSONArrayPrefix(s string) bool {
+	var arr []json.RawMessage
+	return json.NewDecoder(strings.NewReader(s)).Decode(&arr) == nil
 }
