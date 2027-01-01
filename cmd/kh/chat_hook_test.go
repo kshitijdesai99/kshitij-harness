@@ -14,7 +14,7 @@ func TestHookConfigProviderRouting(t *testing.T) {
 		wantModel    string
 	}{
 		{
-			name: "openai memory model routes to codex when active chat is antigravity",
+			name: "openai memory model routes to openai when active chat is antigravity",
 			cfg: config.Config{
 				Provider:    "antigravity",
 				Model:       "gemini-3-flash",
@@ -22,47 +22,47 @@ func TestHookConfigProviderRouting(t *testing.T) {
 				WebSearch:   true,
 				Effort:      "high",
 			},
-			wantProvider: "codex",
+			wantProvider: "openai",
 			wantModel:    "gpt-5.4-mini",
 		},
 		{
-			name: "o3 memory model routes to codex when active chat is antigravity",
+			name: "o3 memory model routes to openai when active chat is antigravity",
 			cfg: config.Config{
 				Provider:    "antigravity",
 				Model:       "gemini-3-flash",
 				MemoryModel: "o3-mini",
 			},
-			wantProvider: "codex",
+			wantProvider: "openai",
 			wantModel:    "o3-mini",
 		},
 		{
-			name: "codex slug routes to codex when active chat is antigravity",
+			name: "codex slug routes to openai when active chat is antigravity",
 			cfg: config.Config{
 				Provider:    "antigravity",
 				Model:       "gemini-3-flash",
 				MemoryModel: "codex-mini-latest",
 			},
-			wantProvider: "codex",
+			wantProvider: "openai",
 			wantModel:    "codex-mini-latest",
 		},
 		{
-			name: "gemini memory model routes to antigravity when active chat is codex",
+			name: "gemini memory model routes to agy when active chat is codex",
 			cfg: config.Config{
 				Provider:    "codex",
 				Model:       "gpt-5",
 				MemoryModel: "gemini-2.5-flash",
 			},
-			wantProvider: "antigravity",
+			wantProvider: "agy",
 			wantModel:    "gemini-2.5-flash",
 		},
 		{
-			name: "orchestrator memory model routes to antigravity when active chat is codex",
+			name: "orchestrator memory model routes to agy when active chat is codex",
 			cfg: config.Config{
 				Provider:    "codex",
 				Model:       "gpt-5",
 				MemoryModel: "orchestrator-v1",
 			},
-			wantProvider: "antigravity",
+			wantProvider: "agy",
 			wantModel:    "orchestrator-v1",
 		},
 		{
@@ -72,7 +72,7 @@ func TestHookConfigProviderRouting(t *testing.T) {
 				Model:       "gemini-3-flash",
 				MemoryModel: "",
 			},
-			wantProvider: "antigravity",
+			wantProvider: "agy",
 			wantModel:    "gemini-3-flash",
 		},
 		{
@@ -82,7 +82,7 @@ func TestHookConfigProviderRouting(t *testing.T) {
 				Model:       "gpt-5",
 				MemoryModel: "off",
 			},
-			wantProvider: "codex",
+			wantProvider: "openai",
 			wantModel:    "gpt-5",
 		},
 	}
@@ -103,5 +103,45 @@ func TestHookConfigProviderRouting(t *testing.T) {
 				t.Errorf("Effort = %q, want %q", got.Effort, "low")
 			}
 		})
+	}
+}
+
+func TestHookConfigExplicitMemoryProvider(t *testing.T) {
+	cfg := config.Config{
+		Provider:       "openai",
+		Model:          "gpt-6-luna",
+		MemoryProvider: "openrouter",
+		MemoryModel:    "openai/gpt-4o-mini",
+		WebSearch:      true,
+		Effort:         "high",
+	}
+	got := hookConfig(cfg)
+	if got.Provider != "openrouter" {
+		t.Errorf("Provider = %q, want %q", got.Provider, "openrouter")
+	}
+	if got.Model != "openai/gpt-4o-mini" {
+		t.Errorf("Model = %q, want %q", got.Model, "openai/gpt-4o-mini")
+	}
+	if got.WebSearch {
+		t.Errorf("WebSearch = true, want false")
+	}
+	if got.Effort != "low" {
+		t.Errorf("Effort = %q, want %q", got.Effort, "low")
+	}
+}
+
+func TestHookConfigLegacyPrefixFallback(t *testing.T) {
+	cfg := config.Config{
+		Provider:       "agy",
+		Model:          "gemini-4-neon-high",
+		MemoryProvider: "",
+		MemoryModel:    "gpt-6.2-sol",
+	}
+	got := hookConfig(cfg)
+	if got.Provider != "openai" {
+		t.Errorf("Provider = %q, want %q", got.Provider, "openai")
+	}
+	if got.Model != "gpt-6.2-sol" {
+		t.Errorf("Model = %q, want %q", got.Model, "gpt-6.2-sol")
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"kh/internal/image"
 	"kh/internal/learn"
 	"kh/internal/memory"
-	"kh/internal/projectconfig"
 	"kh/internal/provider"
 	"kh/internal/session"
 	"kh/internal/terminal"
@@ -197,12 +196,13 @@ func main() {
 		saved, err = session.Decode(b)
 		exit(err)
 		flag.Visit(func(f *flag.Flag) {
-			if f.Name == "provider" && cfg.Provider != saved.Provider {
+			if f.Name == "provider" && backend.Normalize(cfg.Provider) != backend.Normalize(saved.Provider) {
 				exit(fmt.Errorf("session uses provider %q, not %q", saved.Provider, cfg.Provider))
 			}
 		})
-		cfg.Provider = saved.Provider
+		cfg.Provider = backend.Normalize(saved.Provider)
 	} else {
+		cfg.Provider = backend.Normalize(cfg.Provider)
 		*id = session.New()
 		name := strings.TrimPrefix(os.Getenv("KH_AGENT"), "kh:")
 		if currentEcosystem != nil {
@@ -309,7 +309,7 @@ func main() {
 		agentTool(cfg, ui.Action, policy, console),
 		tools.Visual(visualManager, cfg, console, policy),
 	}
-	foundation, err := projectconfig.Resolve(ctx, cwd)
+	foundation, err := resolveProjectFoundation(ctx, cfg, cwd)
 	exit(err)
 	project := foundation.Config
 	ts = append(ts, project.Tools()...)
@@ -324,16 +324,7 @@ func main() {
 	defer closeMCP()
 	exit(err)
 	ts = append(ts, mcpTools...)
-	var hostedWeb provider.OnDemandWebSearch
-	if cfg.WebSearch {
-		ts = append(ts, tools.EnableWebSearch(func() error {
-			if hostedWeb == nil {
-				return fmt.Errorf("provider does not support on-demand web search")
-			}
-			return hostedWeb.EnableWebSearch()
-		}))
-	}
-	hooks, err := newPluginLifecycle(project, cwd, *id, eco.self.ParentID == "" && os.Getenv("KH_PARENT") == "", ui.Warning)
+	hooks, err := newPluginLifecycle(cfg, project, cwd, *id, eco.self.ParentID == "" && os.Getenv("KH_PARENT") == "", ui.Warning)
 	exit(err)
 	if hooks != nil {
 		if resuming {
@@ -344,29 +335,13 @@ func main() {
 		defer hooks.end()
 		ts = pluginTools(hooks, ts, console, policy)
 	}
-	registry, err := tools.NewRegistry(ts)
+	boot, err := bootstrapSession(ctx, cfg, project, cwd, ts, ui, &imageGen, nil)
 	exit(err)
-	exposed := registry.ToolsWithDirect(directCoreTools...)
-	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
-	chatConfig := cfg
-	chatConfig.System += runtimeInstructions(project, cwd, cfg.WebSearch)
-	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, exposed, len(ts))
+	registry, exposed, dispatch, chatConfig, p := boot.registry, boot.exposed, boot.dispatch, boot.chatConfig, boot.provider
+	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, exposed, boot.totalTools)
 	ui.Notice(bootstrap.awareness())
 	if warning := bootstrap.warning(); warning != "" {
 		ui.Warning(warning)
-	}
-	p, err := backend.New(chatConfig, exposed, ui)
-	exit(err)
-	if ig, ok := p.(provider.ImageGenerator); ok {
-		imageGen = ig
-	}
-	if cfg.WebSearch {
-		var ok bool
-		hostedWeb, ok = p.(provider.OnDemandWebSearch)
-		if !ok {
-			exit(fmt.Errorf("provider does not support on-demand web search"))
-		}
-		hostedWeb.DeferWebSearch()
 	}
 	if resuming {
 		exit(p.Load(saved.State))
@@ -551,6 +526,30 @@ func (c *chat) command(ctx context.Context, line string) {
 			fmt.Fprintln(stdout, "(auto off: commands require approval unless configured safe)")
 		}
 		return
+	case "/provider":
+		arg = strings.TrimSpace(arg)
+		if arg == "" {
+			var names []string
+			for _, m := range backend.List() {
+				if m.Capabilities.Models {
+					names = append(names, m.ID)
+				}
+			}
+			fmt.Fprintln(stdout, terminal.Color(stdout, terminal.Harness, fmt.Sprintf("(provider %s; available: %s)", backend.Normalize(c.backend), strings.Join(names, ", "))))
+			return
+		}
+		m, ok := backend.Get(arg)
+		if !ok || !m.Capabilities.Models {
+			fmt.Fprintf(stdout, "error: unsupported provider %q\n", arg)
+			return
+		}
+		if err := config.Set("provider", m.ID); err != nil {
+			fmt.Fprintln(stdout, "error:", err)
+			return
+		}
+		c.seen.Provider = m.ID
+		fmt.Fprintln(stdout, terminal.Color(stdout, terminal.Harness, fmt.Sprintf("(provider %s saved for new sessions; use /new to start with %s)", m.ID, m.DisplayName)))
+		return
 	case "/model", "/effort":
 		if arg = strings.TrimSpace(arg); arg != "" {
 			// Saved to config, so every session (including open ones) follows.
@@ -574,7 +573,7 @@ func (c *chat) command(ctx context.Context, line string) {
 		if c.project != nil && len(c.project.Commands) > 0 {
 			fmt.Fprintln(stdout, "Project commands/skills: "+strings.Join(c.project.CommandNames(), ", "))
 		}
-		fmt.Fprintln(stdout, "/compact   summarize context and save the session\n/fork   open the last completed conversation in a pane on the right, without steering\n/new   open a fresh session in a pane on the right, without steering\n/model [id]   show or switch the model, for all sessions\n/effort [low|medium|high]   show or switch thinking effort, for all sessions\n/image [path]   attach a clipboard image (macOS) or a local image for your next message\n/auto [on|off]   persist automatic command execution approval\n/memory hybrid on|off   enable local hybrid retrieval or keyword-only memory\n/memory explain   show the last retrieval’s full candidate IDs and scores\n/project diagnostics   show startup configuration diagnostics\n/connector   list session MCP startup snapshot and exposed service hints")
+		fmt.Fprintln(stdout, "/compact   summarize context and save the session\n/fork   open the last completed conversation in a pane on the right, without steering\n/new   open a fresh session in a pane on the right, without steering\n/provider [id]   show or switch the default provider for new sessions\n/model [id]   show or switch the model, for all sessions\n/effort [low|medium|high]   show or switch thinking effort, for all sessions\n/image [path]   attach a clipboard image (macOS) or a local image for your next message\n/auto [on|off]   persist automatic command execution approval\n/memory hybrid on|off   enable local hybrid retrieval or keyword-only memory\n/memory explain   show the last retrieval’s full candidate IDs and scores\n/project diagnostics   show startup configuration diagnostics\n/connector   list session MCP startup snapshot and exposed service hints")
 		return
 	}
 	fmt.Fprintln(stdout, terminal.Color(stdout, terminal.Harness, fmt.Sprintf("(model %s, effort %s)", model, effort)))

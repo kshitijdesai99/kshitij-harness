@@ -87,16 +87,16 @@ func TestWebUIResumeSettings(t *testing.T) {
 			t.Fatalf("%s %s: got %s/%s/%s, want %s/%s/%s", path, body, snap.Provider, snap.Model, snap.Effort, provider, model, effort)
 		}
 	}
-	check("state", "", "codex", "startup", "low")
-	check("settings", `{"model":"chosen","effort":"high"}`, "codex", "chosen", "high")
-	check("sessions/resume", `{"id":"second"}`, "codex", "chosen", "high")
-	check("sessions/resume", `{"id":"other"}`, "antigravity", "saved-low", "low")
-	check("sessions/resume", `{"id":"first"}`, "codex", "chosen", "high")
-	check("state", "", "codex", "chosen", "high")
-	check("settings", `{"effort":"medium"}`, "codex", "chosen", "medium")
-	check("sessions/resume", `{"id":"second"}`, "codex", "chosen", "medium")
-	check("settings", `{"model":"revised"}`, "codex", "revised", "medium")
-	check("sessions/resume", `{"id":"first"}`, "codex", "revised", "medium")
+	check("state", "", "openai", "startup", "low")
+	check("settings", `{"model":"chosen","effort":"high"}`, "openai", "chosen", "high")
+	check("sessions/resume", `{"id":"second"}`, "openai", "chosen", "high")
+	check("sessions/resume", `{"id":"other"}`, "agy", "saved-low", "low")
+	check("sessions/resume", `{"id":"first"}`, "openai", "chosen", "high")
+	check("state", "", "openai", "chosen", "high")
+	check("settings", `{"effort":"medium"}`, "openai", "chosen", "medium")
+	check("sessions/resume", `{"id":"second"}`, "openai", "chosen", "medium")
+	check("settings", `{"model":"revised"}`, "openai", "revised", "medium")
+	check("sessions/resume", `{"id":"first"}`, "openai", "revised", "medium")
 
 	// Another open chat can change the shared preferences.
 	cfg := config.Defaults
@@ -104,12 +104,12 @@ func TestWebUIResumeSettings(t *testing.T) {
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	check("sessions/resume", `{"id":"other"}`, "antigravity", "updated-high", "high")
-	check("sessions/resume", `{"id":"first"}`, "codex", "revised", "medium")
-	check("settings", `{"effort":"low"}`, "codex", "revised", "low")
-	check("sessions/new", `{}`, "codex", "revised", "low")
+	check("sessions/resume", `{"id":"other"}`, "agy", "updated-high", "high")
+	check("sessions/resume", `{"id":"first"}`, "openai", "revised", "medium")
+	check("settings", `{"effort":"low"}`, "openai", "revised", "low")
+	check("sessions/new", `{}`, "openai", "revised", "low")
 	cfg, err = config.Load()
-	if err != nil || cfg.Provider != "codex" || cfg.Model != "revised" || cfg.Effort != "low" {
+	if err != nil || cfg.Provider != "openai" || cfg.Model != "revised" || cfg.Effort != "low" {
 		t.Fatalf("saved selection: %s/%s/%s, %v", cfg.Provider, cfg.Model, cfg.Effort, err)
 	}
 }

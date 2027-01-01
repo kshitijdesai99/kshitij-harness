@@ -106,7 +106,7 @@ func runTaskWorker(ctx context.Context, cfg, fromFile config.Config, h delegatio
 			initial = false
 		}
 		contextStart := time.Now()
-		foundation, taskErr := projectconfig.Resolve(ctx, cwd)
+		foundation, taskErr := resolveProjectFoundation(ctx, cfg, cwd)
 		conclusion := ""
 		var reportStart time.Time
 		if taskErr == nil {
@@ -264,38 +264,11 @@ func runWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegatio
 		return "", err
 	}
 	ts = append(ts, mcpTools...)
-	var hostedWeb provider.OnDemandWebSearch
-	if cfg.WebSearch {
-		ts = append(ts, tools.EnableWebSearch(func() error {
-			if hostedWeb == nil {
-				return fmt.Errorf("provider does not support on-demand web search")
-			}
-			return hostedWeb.EnableWebSearch()
-		}))
-	}
-	registry, err := tools.NewRegistry(ts)
+	boot, err := bootstrapSession(ctx, cfg, project, h.Directory, ts, ui, &imageGen, nil)
 	if err != nil {
 		return "", err
 	}
-	exposed := registry.ToolsWithDirect(directCoreTools...)
-	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
-	chatConfig := cfg
-	chatConfig.System += runtimeInstructions(project, h.Directory, cfg.WebSearch)
-	p, err := backend.New(chatConfig, exposed, ui)
-	if err != nil {
-		return "", err
-	}
-	if ig, ok := p.(provider.ImageGenerator); ok {
-		imageGen = ig
-	}
-	if cfg.WebSearch {
-		var ok bool
-		hostedWeb, ok = p.(provider.OnDemandWebSearch)
-		if !ok {
-			return "", fmt.Errorf("provider does not support on-demand web search")
-		}
-		hostedWeb.DeferWebSearch()
-	}
+	registry, dispatch, p := boot.registry, boot.dispatch, boot.provider
 	id := session.New()
 	if parentSess := os.Getenv("KH_PARENT_SESSION_ID"); parentSess != "" {
 		_ = session.SaveParentSession(id, parentSess)

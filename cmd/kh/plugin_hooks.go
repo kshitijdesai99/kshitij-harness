@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"kh/internal/config"
 	"kh/internal/pluginhooks"
 	"kh/internal/projectconfig"
 	"kh/internal/session"
@@ -41,15 +42,41 @@ func (h *pluginLifecycle) end() {
 	})
 }
 
-func newPluginLifecycle(project *projectconfig.Config, cwd, id string, root bool, notice func(string)) (*pluginLifecycle, error) {
+func codexHooksOptedIn(cfg config.Config) bool {
+	pcfg := cfg.ProviderSettings("openai", "codex")
+	if !pcfg.IsEnabled() {
+		return false
+	}
+	for _, id := range pcfg.Imports.Hooks {
+		if strings.EqualFold(strings.TrimSpace(id), "codex-home") {
+			return true
+		}
+	}
+	return false
+}
+
+func newPluginLifecycle(cfg config.Config, project *projectconfig.Config, cwd, id string, root bool, notice func(string)) (*pluginLifecycle, error) {
 	if !root || project == nil {
 		return nil, nil
 	}
-	personal, diagnostics := projectconfig.CodexHomeHooks()
-	for _, line := range diagnostics {
-		notice("(Codex hook) " + line)
+	var personal []projectconfig.Hook
+	if codexHooksOptedIn(cfg) {
+		var diagnostics []string
+		personal, diagnostics = projectconfig.CodexHomeHooks()
+		for _, line := range diagnostics {
+			if notice != nil {
+				notice("(Codex hook) " + line)
+			}
+		}
 	}
-	if len(project.Hooks) == 0 && len(personal) == 0 {
+	var projectHooks []projectconfig.Hook
+	for _, h := range project.Hooks {
+		if h.Plugin == "codex-home" {
+			continue
+		}
+		projectHooks = append(projectHooks, h)
+	}
+	if len(projectHooks) == 0 && len(personal) == 0 {
 		return nil, nil
 	}
 	path, err := projectconfig.HookTrustPath()
@@ -61,13 +88,15 @@ func newPluginLifecycle(project *projectconfig.Config, cwd, id string, root bool
 		return nil, err
 	}
 	var trusted []projectconfig.Hook
-	for _, h := range project.Hooks {
+	for _, h := range projectHooks {
 		if grants[h.TrustID] {
 			trusted = append(trusted, h)
 		}
 	}
 	if len(personal) > 0 && !grants[personal[0].TrustID] {
-		notice("(Codex hooks disabled) review kh plugins list before trusting home hooks")
+		if notice != nil {
+			notice("(Codex hooks disabled) review kh plugins list before trusting home hooks")
+		}
 		personal = nil
 	}
 	if len(trusted) == 0 && len(personal) == 0 {

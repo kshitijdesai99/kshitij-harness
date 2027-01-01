@@ -33,7 +33,6 @@ import (
 	"kh/internal/memory"
 	"kh/internal/projectconfig"
 	"kh/internal/provider"
-	"kh/internal/provider/antigravity"
 	"kh/internal/session"
 	"kh/internal/tools"
 	"kh/internal/visual"
@@ -245,7 +244,7 @@ func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionI
 		}
 	}()
 
-	foundation, err := projectconfig.Resolve(ctx, cwd)
+	foundation, err := resolveProjectFoundation(ctx, cfg, cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +440,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		if savedProvider := backend.Normalize(saved.Provider); savedProvider != cfg.Provider {
 			cfg.Provider = savedProvider
 			cfg.Model, cfg.Effort = config.Defaults.Model, config.Defaults.Effort
-			if savedProvider == "antigravity" {
+			if savedProvider != "openai" {
 				cfg.Model = "" // let the adapter choose its default
 			}
 			initial = false
@@ -509,17 +508,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 	}
 	ts = append(ts, mcpTools...)
 
-	var hostedWeb provider.OnDemandWebSearch
-	if cfg.WebSearch {
-		ts = append(ts, tools.EnableWebSearch(func() error {
-			if hostedWeb == nil {
-				return fmt.Errorf("provider does not support on-demand web search")
-			}
-			return hostedWeb.EnableWebSearch()
-		}))
-	}
-
-	hooks, err := newPluginLifecycle(project, a.cwd, id, true, ws.Warning)
+	hooks, err := newPluginLifecycle(cfg, project, a.cwd, id, true, ws.Warning)
 	if err != nil {
 		closeMCP()
 		if learner != nil {
@@ -535,7 +524,8 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		ts = pluginTools(hooks, ts, ws, policy)
 	}
 
-	registry, err := tools.NewRegistry(ts)
+	var hostedWeb provider.OnDemandWebSearch
+	boot, err := bootstrapSession(ctx, cfg, project, a.cwd, ts, ws, &imageGen, &hostedWeb)
 	if err != nil {
 		if hooks != nil {
 			hooks.end()
@@ -546,43 +536,10 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		}
 		return nil, err
 	}
-	exposed := registry.ToolsWithDirect(directCoreTools...)
-	dispatch := append(append([]tools.Tool(nil), ts...), exposed...)
-	chatConfig := cfg
-	chatConfig.System += runtimeInstructions(project, a.cwd, cfg.WebSearch)
-	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, exposed, len(ts))
+	registry, exposed, dispatch, chatConfig, p := boot.registry, boot.exposed, boot.dispatch, boot.chatConfig, boot.provider
+	bootstrap := newBootstrapDiagnostic(cfg.System, chatConfig.System, project.Prompt, exposed, boot.totalTools)
 	if warning := bootstrap.warning(); warning != "" {
 		ws.Warning(warning)
-	}
-
-	p, err := backend.New(chatConfig, exposed, ws)
-	if err != nil {
-		if hooks != nil {
-			hooks.end()
-		}
-		closeMCP()
-		if learner != nil {
-			learner.Close(2 * time.Second)
-		}
-		return nil, err
-	}
-	if ig, ok := p.(provider.ImageGenerator); ok {
-		imageGen = ig
-	}
-	if cfg.WebSearch {
-		var ok bool
-		hostedWeb, ok = p.(provider.OnDemandWebSearch)
-		if !ok {
-			if hooks != nil {
-				hooks.end()
-			}
-			closeMCP()
-			if learner != nil {
-				learner.Close(2 * time.Second)
-			}
-			return nil, fmt.Errorf("provider does not support on-demand web search")
-		}
-		hostedWeb.DeferWebSearch()
 	}
 
 	if resuming {
@@ -810,18 +767,18 @@ func (a *webApp) GetConfig(ctx context.Context) (webui.ConfigPayload, error) {
 func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.ConfigPayload, error) {
 	cfg.Provider = backend.Normalize(cfg.Provider)
 	if cfg.Provider == "" {
-		cfg.Provider = config.Defaults.Provider
+		cfg.Provider = backend.Normalize(config.Defaults.Provider)
 	}
-	if cfg.Provider != "codex" && cfg.Provider != "antigravity" {
+	mod, ok := backend.Get(cfg.Provider)
+	if !ok || !mod.Capabilities.Models {
 		return webui.ConfigPayload{}, fmt.Errorf("unsupported provider %q", cfg.Provider)
 	}
+	cfg.Provider = mod.ID
 	if cfg.Effort != "" && !validReasoningEffort(cfg.Effort) {
 		return webui.ConfigPayload{}, fmt.Errorf("invalid reasoning effort %q", cfg.Effort)
 	}
-	if cfg.Provider == "antigravity" {
-		if _, embedded := antigravity.SplitEffortSuffix(cfg.Model); embedded != "" {
-			cfg.Effort = embedded
-		}
+	if mod.NormalizeModelEffort != nil {
+		cfg.Model, cfg.Effort = mod.NormalizeModelEffort(cfg.Model, cfg.Effort)
 	}
 	if err := config.Save(cfg); err != nil {
 		return webui.ConfigPayload{}, err
@@ -1265,10 +1222,11 @@ func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateReq
 	}
 
 	if req.Provider != nil {
-		targetProvider := backend.Normalize(*req.Provider)
-		if targetProvider != "codex" && targetProvider != "antigravity" {
-			return webui.StateSnapshot{}, fmt.Errorf("unsupported provider %q (use openai/codex or antigravity)", *req.Provider)
+		targetMod, ok := backend.Get(*req.Provider)
+		if !ok || !targetMod.Capabilities.Models {
+			return webui.StateSnapshot{}, fmt.Errorf("unsupported provider %q", *req.Provider)
 		}
+		targetProvider := targetMod.ID
 		currentProvider := backend.Normalize(sess.chat.backend)
 		if targetProvider != currentProvider {
 			if sess.IsRunning() {
@@ -1288,8 +1246,8 @@ func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateReq
 				}
 			}
 			if targetModel == "" {
-				if targetProvider == "antigravity" {
-					targetModel = "gemini-4-neon-high"
+				if targetMod.DefaultModel != "" {
+					targetModel = targetMod.DefaultModel
 				} else {
 					targetModel = config.Defaults.Model
 				}
@@ -1301,10 +1259,8 @@ func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateReq
 					return webui.StateSnapshot{}, fmt.Errorf("invalid reasoning effort %q", targetEffort)
 				}
 			}
-			if targetProvider == "antigravity" {
-				if _, embedded := antigravity.SplitEffortSuffix(targetModel); embedded != "" {
-					targetEffort = embedded
-				}
+			if targetMod.NormalizeModelEffort != nil {
+				targetModel, targetEffort = targetMod.NormalizeModelEffort(targetModel, targetEffort)
 			}
 			if err := config.SetModelSelection(targetProvider, targetModel, targetEffort); err != nil {
 				return webui.StateSnapshot{}, err
@@ -1333,20 +1289,22 @@ func (a *webApp) UpdateSettings(ctx context.Context, req webui.SettingsUpdateReq
 		}
 	}
 
-	// For Antigravity models whose slug encodes effort (e.g. gemini-helium-low):
+	// For providers whose model slug encodes effort (e.g. gemini-helium-low):
 	// - selecting a model syncs effort to the slug's suffix;
 	// - clicking an effort button swaps to the matching sibling model slug if available.
-	if backend.Normalize(sess.chat.backend) == "antigravity" {
+	curProvider := backend.Normalize(sess.chat.backend)
+	if curMod, ok := backend.Get(curProvider); ok && curMod.NormalizeModelEffort != nil {
 		if req.Model != nil {
-			if _, embedded := antigravity.SplitEffortSuffix(*req.Model); embedded != "" {
+			if _, embedded := curMod.NormalizeModelEffort(*req.Model, ""); embedded != "" {
 				req.Effort = &embedded
 			}
 		} else if req.Effort != nil && strings.TrimSpace(*req.Effort) != "" {
 			curModel, _ := sess.chat.model.Use("", "")
-			if base, embedded := antigravity.SplitEffortSuffix(curModel); embedded != "" {
+			if _, embedded := curMod.NormalizeModelEffort(curModel, ""); embedded != "" {
+				base := strings.TrimSuffix(curModel, "-"+embedded)
 				wantEffort := strings.ToLower(strings.TrimSpace(*req.Effort))
 				candidate := base + "-" + wantEffort
-				if a.hasCatalogModel(ctx, "antigravity", candidate) {
+				if a.hasCatalogModel(ctx, curProvider, candidate) {
 					req.Model = &candidate
 				}
 			}
@@ -1648,7 +1606,10 @@ func (a *webApp) triggerTitleGeneration(sessionID, firstUserText string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		title, err := antigravity.GenerateTitle(ctx, firstUserText)
+		a.mu.Lock()
+		titleCfg := a.baseCfg
+		a.mu.Unlock()
+		title, err := backend.GenerateTitle(ctx, titleCfg, firstUserText)
 		if err != nil || title == "" {
 			if provisional != "" {
 				_ = session.SaveTitle(sessionID, provisional)
@@ -2243,12 +2204,16 @@ func (s *webChatSession) SwitchProvider(targetProvider, targetModel, targetEffor
 	if err != nil {
 		return err
 	}
-	if cfg.WebSearch {
-		if hw, ok := p.(provider.OnDemandWebSearch); ok {
-			hw.DeferWebSearch()
-			if s.hostedWebSlot != nil {
+	if s.hostedWebSlot != nil {
+		if cfg.WebSearch {
+			if hw, ok := p.(provider.OnDemandWebSearch); ok {
+				hw.DeferWebSearch()
 				*s.hostedWebSlot = hw
+			} else {
+				*s.hostedWebSlot = nil
 			}
+		} else {
+			*s.hostedWebSlot = nil
 		}
 	}
 	if s.imageGenSlot != nil {
@@ -2291,9 +2256,9 @@ func (s *webChatSession) SwitchProvider(targetProvider, targetModel, targetEffor
 	exportModel(p, targetProvider)
 	_ = s.chat.snapshotFork()
 
-	providerLabel := "OpenAI"
-	if targetProvider == "antigravity" {
-		providerLabel = "Antigravity"
+	providerLabel := targetProvider
+	if m, ok := backend.Get(targetProvider); ok && m.DisplayName != "" {
+		providerLabel = m.DisplayName
 	}
 	if handoff != "" {
 		s.Notice(fmt.Sprintf("Switched to %s (%s) — carried over conversation context", providerLabel, targetModel))

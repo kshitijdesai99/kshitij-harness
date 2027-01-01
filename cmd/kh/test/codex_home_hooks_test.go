@@ -19,7 +19,7 @@ func TestCodexHomeLifecycleCLI(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s %v", out, err)
 	}
-	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false}`)
+	projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"providers":{"openai":{"imports":{"hooks":["codex-home"]}}}}`)
 	// Simulate the assistant staging a change during each turn.
 	proxy, requests := projectCLIProxyScript(t, home, func(step int) *projectCLICall {
 		paths, _ := filepath.Glob(filepath.Join(home, "kh-*"))

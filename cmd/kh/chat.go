@@ -375,13 +375,18 @@ func (c *chat) showMemory() {
 }
 
 // hookConfig builds the config used by background memory hooks, routing the
-// provider to match MemoryModel when it belongs to a different backend than
-// the active chat session.
+// provider via MemoryProvider when set, or inferring it from MemoryModel when
+// it belongs to a different backend than the active chat session.
 func hookConfig(cfg config.Config) config.Config {
 	c := cfg
+	c.Provider = backend.Normalize(c.Provider)
 	c.WebSearch, c.Effort = false, "low"
 	if cfg.MemoryModel != "" && cfg.MemoryModel != "off" {
 		c.Model = cfg.MemoryModel
+		if mp := backend.Normalize(cfg.MemoryProvider); mp != "" {
+			c.Provider = mp
+			return c
+		}
 		lower := strings.ToLower(strings.TrimSpace(cfg.MemoryModel))
 		switch {
 		case strings.HasPrefix(lower, "gpt-"),
@@ -389,10 +394,10 @@ func hookConfig(cfg config.Config) config.Config {
 			strings.HasPrefix(lower, "o3"),
 			strings.HasPrefix(lower, "o4"),
 			strings.Contains(lower, "codex"):
-			c.Provider = "codex"
+			c.Provider = "openai"
 		case strings.HasPrefix(lower, "gemini-"),
 			strings.HasPrefix(lower, "orchestrator"):
-			c.Provider = "antigravity"
+			c.Provider = "agy"
 		}
 	}
 	return c

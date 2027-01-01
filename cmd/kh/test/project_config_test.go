@@ -366,6 +366,7 @@ func TestProjectConfigCLI(t *testing.T) {
 	})
 	t.Run("skill expansion preserves original archive input", func(t *testing.T) {
 		home, cwd := fixture(t, false)
+		projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":false,"memory_model":"off","memory_hybrid":false,"web_search":false,"providers":{"openai":{"imports":{"skills":["study-together"]}}}}`)
 		projectCLIWrite(t, filepath.Join(home, ".codex/skills/study-together/SKILL.md"), "COACHING-REFERENCE")
 		proxy, requests := projectCLIProxy(t, home, false)
 		const query = "Explain convolution.\nstudy together"
