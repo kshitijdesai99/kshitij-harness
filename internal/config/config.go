@@ -15,30 +15,58 @@ type AgentsConfig struct {
 	IdleTimeoutSec int `json:"idle_timeout_sec"`
 }
 
-type Config struct {
-	Agents              AgentsConfig `json:"agents"`
-	Provider            string       `json:"provider"` // backend adapter; model ids are independent
-	Model               string       `json:"model"`
-	Effort              string       `json:"effort"`     // reasoning: low, medium, high
-	WebSearch           bool         `json:"web_search"` // Codex's built-in search, run on OpenAI's side
-	System              string       `json:"system"`
-	ModelIdleTimeoutSec int          `json:"model_idle_timeout_sec"` // model connection silence; <=0 uses 120s
-	TimeoutSec          int          `json:"timeout_sec"`            // per bash command
-	OutputCap           int          `json:"output_cap"`             // bytes of command output sent to the model
-	Safe                []string     `json:"safe"`                   // commands (or "cmd sub") that run without asking
-	Auto                bool         `json:"auto"`                   // automatically approve command execution
-	MemoryModel         string       `json:"memory_model"`           // opt-in background memory model; "" = chat model, "off" = disabled
-	SummaryMaxTokens    int          `json:"summary_max_tokens"`     // memory summary size, estimated as chars/4
-	TopInstructions     int          `json:"top_instructions"`       // matching instructions sent per message
-	TopGotchas          int          `json:"top_gotchas"`            // matching gotchas sent per message
+// ProviderImports lists explicit opt-in imports enabled for a provider.
+type ProviderImports struct {
+	Skills  []string `json:"skills,omitempty"`
+	Plugins []string `json:"plugins,omitempty"`
+	Hooks   []string `json:"hooks,omitempty"`
+	Rules   []string `json:"rules,omitempty"`
+	MCP     []string `json:"mcp,omitempty"`
+}
 
-	TopKnowledge            int    `json:"top_knowledge"`              // matching facts and decisions per kind
-	MemoryMaxTokens         int    `json:"memory_max_tokens"`          // total injected memory budget, estimated as chars/4
-	CriticalMemoryMaxTokens int    `json:"critical_memory_max_tokens"` // 0 = half total automatically; negative = disable critical section
-	MemoryHybrid            *bool  `json:"memory_hybrid"`              // explicit opt-in; nil preserves legacy endpoint/model opt-in
-	MemoryEmbeddingURL      string `json:"memory_embedding_url"`       // empty uses the managed local embedding endpoint
-	MemoryEmbeddingModel    string `json:"memory_embedding_model"`     // empty uses the managed embedding model
-	MemoryRerankerURL       string `json:"memory_reranker_url"`        // empty uses the managed local reranker
+// ProviderConfig holds per-provider overrides and opt-in import allowlists.
+type ProviderConfig struct {
+	Enabled      *bool           `json:"enabled,omitempty"`
+	DefaultModel string          `json:"default_model,omitempty"`
+	BaseURL      string          `json:"base_url,omitempty"`
+	APIKeyEnv    string          `json:"api_key_env,omitempty"`
+	Imports      ProviderImports `json:"imports,omitempty"`
+}
+
+// IsEnabled reports whether the provider is active, defaulting to true when unset.
+func (p ProviderConfig) IsEnabled() bool {
+	if p.Enabled == nil {
+		return true
+	}
+	return *p.Enabled
+}
+
+type Config struct {
+	Agents              AgentsConfig              `json:"agents"`
+	Provider            string                    `json:"provider"` // backend adapter; model ids are independent
+	Model               string                    `json:"model"`
+	Effort              string                    `json:"effort"`     // reasoning: low, medium, high
+	WebSearch           bool                      `json:"web_search"` // Codex's built-in search, run on OpenAI's side
+	System              string                    `json:"system"`
+	ModelIdleTimeoutSec int                       `json:"model_idle_timeout_sec"` // model connection silence; <=0 uses 120s
+	TimeoutSec          int                       `json:"timeout_sec"`            // per bash command
+	OutputCap           int                       `json:"output_cap"`             // bytes of command output sent to the model
+	Safe                []string                  `json:"safe"`                   // commands (or "cmd sub") that run without asking
+	Auto                bool                      `json:"auto"`                   // automatically approve command execution
+	MemoryProvider      string                    `json:"memory_provider,omitempty"`
+	MemoryModel         string                    `json:"memory_model"`           // opt-in background memory model; "" = chat model, "off" = disabled
+	SummaryMaxTokens    int                       `json:"summary_max_tokens"`     // memory summary size, estimated as chars/4
+	TopInstructions     int                       `json:"top_instructions"`       // matching instructions sent per message
+	TopGotchas          int                       `json:"top_gotchas"`            // matching gotchas sent per message
+
+	TopKnowledge            int                       `json:"top_knowledge"`              // matching facts and decisions per kind
+	MemoryMaxTokens         int                       `json:"memory_max_tokens"`          // total injected memory budget, estimated as chars/4
+	CriticalMemoryMaxTokens int                       `json:"critical_memory_max_tokens"` // 0 = half total automatically; negative = disable critical section
+	MemoryHybrid            *bool                     `json:"memory_hybrid"`              // explicit opt-in; nil preserves legacy endpoint/model opt-in
+	MemoryEmbeddingURL      string                    `json:"memory_embedding_url"`       // empty uses the managed local embedding endpoint
+	MemoryEmbeddingModel    string                    `json:"memory_embedding_model"`     // empty uses the managed embedding model
+	MemoryRerankerURL       string                    `json:"memory_reranker_url"`        // empty uses the managed local reranker
+	Providers               map[string]ProviderConfig `json:"providers,omitempty"`
 }
 
 // Short and fixed on purpose: short = fast, fixed = cacheable.
@@ -93,6 +121,25 @@ func (c Config) HybridMemory() bool {
 		return *c.MemoryHybrid
 	}
 	return c.MemoryEmbeddingURL != "" && c.MemoryEmbeddingModel != ""
+}
+
+// ProviderSettings returns the configured settings for canonicalID, falling back
+// to aliases in order and returning enabled defaults when no entry is configured.
+func (c Config) ProviderSettings(canonicalID string, aliases ...string) ProviderConfig {
+	if canonicalID != "" {
+		if cfg, ok := c.Providers[canonicalID]; ok {
+			return cfg
+		}
+	}
+	for _, alias := range aliases {
+		if alias == "" {
+			continue
+		}
+		if cfg, ok := c.Providers[alias]; ok {
+			return cfg
+		}
+	}
+	return ProviderConfig{}
 }
 
 // Dir is where kh keeps its config and login.

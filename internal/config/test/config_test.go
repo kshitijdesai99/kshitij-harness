@@ -3,6 +3,7 @@ package test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -111,5 +112,93 @@ func TestSetRefusesBrokenFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(home, ".kh", "config.json")); !strings.Contains(string(b), "broken") {
 		t.Error("broken file was overwritten")
+	}
+}
+
+func boolPtr(v bool) *bool { return &v }
+
+func TestProviderSettingsDefaultsAndRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, ".kh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyJSON := `{"provider":"codex","model":"gpt-5.4"}`
+	if err := os.WriteFile(filepath.Join(home, ".kh", "config.json"), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MemoryProvider != "" {
+		t.Fatalf("legacy MemoryProvider = %q, want empty", cfg.MemoryProvider)
+	}
+	gotOpenAI := cfg.ProviderSettings("openai", "codex")
+	if !gotOpenAI.IsEnabled() {
+		t.Fatal("default ProviderSettings.IsEnabled() = false, want true")
+	}
+	if len(gotOpenAI.Imports.Skills) != 0 ||
+		len(gotOpenAI.Imports.Plugins) != 0 ||
+		len(gotOpenAI.Imports.Hooks) != 0 ||
+		len(gotOpenAI.Imports.Rules) != 0 ||
+		len(gotOpenAI.Imports.MCP) != 0 {
+		t.Fatalf("default Imports not empty: %+v", gotOpenAI.Imports)
+	}
+
+	disabled := config.ProviderConfig{Enabled: boolPtr(false)}
+	if disabled.IsEnabled() {
+		t.Fatal("disabled ProviderConfig.IsEnabled() = true, want false")
+	}
+
+	want := config.Defaults
+	want.MemoryProvider = "openrouter"
+	want.Providers = map[string]config.ProviderConfig{
+		"openai": {
+			Enabled:      boolPtr(true),
+			DefaultModel: "gpt-5.4",
+			BaseURL:      "https://api.openai.com/v1",
+			APIKeyEnv:    "OPENAI_API_KEY",
+			Imports: config.ProviderImports{
+				Skills:  []string{"guide-my-learning"},
+				Plugins: []string{"superpowers"},
+				Hooks:   []string{"pre-tool"},
+				Rules:   []string{"style"},
+				MCP:     []string{"github"},
+			},
+		},
+		"codex": {
+			Enabled:      boolPtr(false),
+			DefaultModel: "codex-mini",
+		},
+	}
+	if err := config.Save(want); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.MemoryProvider != want.MemoryProvider {
+		t.Fatalf("MemoryProvider = %q, want %q", reloaded.MemoryProvider, want.MemoryProvider)
+	}
+	if !reflect.DeepEqual(reloaded.Providers, want.Providers) {
+		t.Fatalf("Providers round-trip mismatch:\ngot:  %+v\nwant: %+v", reloaded.Providers, want.Providers)
+	}
+
+	// Canonical ID takes precedence over aliases, and alias resolves when canonical is absent.
+	if got := reloaded.ProviderSettings("openai", "codex"); !got.IsEnabled() || got.DefaultModel != "gpt-5.4" {
+		t.Fatalf("ProviderSettings canonical lookup = %+v, want openai entry", got)
+	}
+	reloaded.Providers = map[string]config.ProviderConfig{
+		"codex": {
+			Enabled:      boolPtr(false),
+			DefaultModel: "codex-legacy",
+			Imports:      config.ProviderImports{Skills: []string{"ask"}},
+		},
+	}
+	if got := reloaded.ProviderSettings("openai", "codex"); got.IsEnabled() || got.DefaultModel != "codex-legacy" || !reflect.DeepEqual(got.Imports.Skills, []string{"ask"}) {
+		t.Fatalf("ProviderSettings alias lookup = %+v, want codex entry", got)
 	}
 }
