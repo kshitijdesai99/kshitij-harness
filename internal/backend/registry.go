@@ -25,6 +25,7 @@ type ProviderModule struct {
 	NewClient            func(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error)
 	ListModels           func(ctx context.Context, cfg config.ProviderConfig) ([]provider.ModelInfo, error)
 	Login                func(ctx context.Context) error
+	SaveAPIKey           func(key string) error
 	AuthStatus           func(ctx context.Context, cfg config.ProviderConfig) AuthStatus
 	NormalizeModelEffort func(model, effort string) (string, string)
 	GenerateTitle        func(ctx context.Context, firstUserText string) (string, error)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"kh/internal/backend"
 	"kh/internal/config"
 	"kh/internal/provider"
 )
@@ -95,9 +96,10 @@ type StateSnapshot struct {
 	SessionTitle      string           `json:"session_title,omitempty"`
 	Cwd               string           `json:"cwd"`
 	Repo              string           `json:"repo"`
-	GitBranch         string           `json:"git_branch,omitempty"`
-	Provider          string           `json:"provider"`
-	Model             string           `json:"model"`
+	GitBranch            string               `json:"git_branch,omitempty"`
+	Provider             string               `json:"provider"`
+	ProviderCapabilities backend.Capabilities `json:"provider_capabilities"`
+	Model                string               `json:"model"`
 	Effort            string           `json:"effort"`
 	Auto              bool             `json:"auto"`
 	MemoryHybrid      bool             `json:"memory_hybrid"`
@@ -404,10 +406,31 @@ type DiagnosticsPayload struct {
 	Providers          []ProviderStatusView `json:"providers,omitempty"`
 }
 
+// ProviderModuleView exposes one registered provider's metadata, auth state,
+// capabilities, persisted config, and discovered ecosystem inventory.
+type ProviderModuleView struct {
+	ID           string                     `json:"id"`
+	DisplayName  string                     `json:"display_name"`
+	Accent       string                     `json:"accent,omitempty"`
+	AuthKind     backend.AuthKind           `json:"auth_kind"`
+	EnvVar       string                     `json:"env_var,omitempty"`
+	AuthStatus   backend.AuthStatus         `json:"auth_status"`
+	Capabilities backend.Capabilities       `json:"capabilities"`
+	Config       config.ProviderConfig      `json:"config"`
+	Inventory    backend.EcosystemInventory `json:"inventory"`
+}
+
+// ProviderKeyRequest carries an API key submitted for a key-authenticated provider.
+type ProviderKeyRequest struct {
+	APIKey string `json:"api_key"`
+}
+
 // Backend decouples the HTTP/SSE server from cmd/kh wiring so webui stays testable.
 type Backend interface {
 	Snapshot(ctx context.Context) StateSnapshot
 	ListModels(ctx context.Context, refresh bool) []provider.ProviderCatalog
+	ListProviders(ctx context.Context) ([]ProviderModuleView, error)
+	SaveProviderKey(ctx context.Context, id, key string) (ProviderModuleView, error)
 	GetConfig(ctx context.Context) (ConfigPayload, error)
 	SaveConfig(ctx context.Context, cfg config.Config) (ConfigPayload, error)
 	GetDiagnostics(ctx context.Context) DiagnosticsPayload

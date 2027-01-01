@@ -662,19 +662,25 @@ func (a *webApp) currentSession() *webChatSession {
 func (a *webApp) Snapshot(ctx context.Context) webui.StateSnapshot {
 	a.mu.Lock()
 	sess := a.session
+	baseProvider := a.baseCfg.Provider
 	workers := make([]webui.WorkerInfo, len(a.workers))
 	copy(workers, a.workers)
 	a.mu.Unlock()
 	if sess == nil {
-		return webui.StateSnapshot{
+		snap := webui.StateSnapshot{
 			BuildID:          a.buildID,
 			Cwd:              a.cwd,
 			Repo:             a.repoScope,
 			GitBranch:        a.gitBranch,
+			Provider:         backend.Normalize(baseProvider),
 			Timeline:         []webui.TimelineItem{},
 			PendingApprovals: []webui.ApprovalPrompt{},
 			Workers:          workers,
 		}
+		if mod, ok := backend.Get(snap.Provider); ok {
+			snap.ProviderCapabilities = mod.Capabilities
+		}
+		return snap
 	}
 	snap := sess.Snapshot()
 	snap.BuildID = a.buildID
@@ -742,13 +748,86 @@ func (a *webApp) ListModels(ctx context.Context, refresh bool) []provider.Provid
 	}
 	a.catalogMu.Unlock()
 
-	fresh := backend.Catalogs(ctx)
+	cfg, err := config.Load()
+	if err != nil {
+		a.mu.Lock()
+		cfg = a.baseCfg
+		a.mu.Unlock()
+	}
+	fresh := backend.CatalogsWithConfig(ctx, cfg)
 	a.catalogMu.Lock()
 	a.catalogs = fresh
 	a.catalogAt = time.Now()
 	out := append([]provider.ProviderCatalog(nil), fresh...)
 	a.catalogMu.Unlock()
 	return out
+}
+
+func (a *webApp) buildProviderModuleView(ctx context.Context, mod backend.ProviderModule, cfg config.Config) webui.ProviderModuleView {
+	pcfg := cfg.ProviderSettings(mod.ID, mod.Aliases...)
+	var auth backend.AuthStatus
+	if mod.AuthStatus != nil {
+		auth = mod.AuthStatus(ctx, pcfg)
+	}
+	var inv backend.EcosystemInventory
+	if mod.Discover != nil {
+		if discovered, err := mod.Discover(ctx, a.cwd); err == nil {
+			inv = discovered
+		}
+	}
+	return webui.ProviderModuleView{
+		ID:           mod.ID,
+		DisplayName:  mod.DisplayName,
+		Accent:       mod.Accent,
+		AuthKind:     mod.AuthKind,
+		EnvVar:       mod.EnvVar,
+		AuthStatus:   auth,
+		Capabilities: mod.Capabilities,
+		Config:       pcfg,
+		Inventory:    inv,
+	}
+}
+
+func (a *webApp) ListProviders(ctx context.Context) ([]webui.ProviderModuleView, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		a.mu.Lock()
+		cfg = a.baseCfg
+		a.mu.Unlock()
+	}
+	modules := backend.List()
+	out := make([]webui.ProviderModuleView, 0, len(modules))
+	for _, mod := range modules {
+		out = append(out, a.buildProviderModuleView(ctx, mod, cfg))
+	}
+	return out, nil
+}
+
+func (a *webApp) SaveProviderKey(ctx context.Context, id, key string) (webui.ProviderModuleView, error) {
+	mod, ok := backend.Get(id)
+	if !ok {
+		return webui.ProviderModuleView{}, fmt.Errorf("unsupported provider %q", id)
+	}
+	if mod.SaveAPIKey == nil {
+		return webui.ProviderModuleView{}, fmt.Errorf("provider %q does not support API key configuration", mod.ID)
+	}
+	if strings.TrimSpace(key) == "" {
+		return webui.ProviderModuleView{}, fmt.Errorf("API key is required")
+	}
+	if err := mod.SaveAPIKey(key); err != nil {
+		return webui.ProviderModuleView{}, fmt.Errorf("save API key for %s: %w", mod.ID, err)
+	}
+	a.catalogMu.Lock()
+	a.catalogAt = time.Time{}
+	a.catalogMu.Unlock()
+
+	cfg, err := config.Load()
+	if err != nil {
+		a.mu.Lock()
+		cfg = a.baseCfg
+		a.mu.Unlock()
+	}
+	return a.buildProviderModuleView(ctx, mod, cfg), nil
 }
 
 func (a *webApp) GetConfig(ctx context.Context) (webui.ConfigPayload, error) {
@@ -774,6 +853,13 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 		return webui.ConfigPayload{}, fmt.Errorf("unsupported provider %q", cfg.Provider)
 	}
 	cfg.Provider = mod.ID
+	if mp := strings.TrimSpace(cfg.MemoryProvider); mp != "" {
+		mmod, ok := backend.Get(mp)
+		if !ok || !mmod.Capabilities.Models {
+			return webui.ConfigPayload{}, fmt.Errorf("unsupported memory provider %q", cfg.MemoryProvider)
+		}
+		cfg.MemoryProvider = mmod.ID
+	}
 	if cfg.Effort != "" && !validReasoningEffort(cfg.Effort) {
 		return webui.ConfigPayload{}, fmt.Errorf("invalid reasoning effort %q", cfg.Effort)
 	}
@@ -783,6 +869,10 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 	if err := config.Save(cfg); err != nil {
 		return webui.ConfigPayload{}, err
 	}
+
+	a.catalogMu.Lock()
+	a.catalogAt = time.Time{}
+	a.catalogMu.Unlock()
 
 	a.mu.Lock()
 	a.baseCfg = cfg
@@ -2041,7 +2131,10 @@ func (s *webChatSession) Snapshot() webui.StateSnapshot {
 	if s.chat != nil {
 		snap.SessionID = s.chat.id
 		snap.SessionTitle = s.sessionTitle
-		snap.Provider = s.chat.backend
+		snap.Provider = backend.Normalize(s.chat.backend)
+		if mod, ok := backend.Get(snap.Provider); ok {
+			snap.ProviderCapabilities = mod.Capabilities
+		}
 		snap.Model, snap.Effort = s.chat.model.Use("", "")
 		if s.chat.policy != nil {
 			snap.Auto = s.chat.policy.Auto()

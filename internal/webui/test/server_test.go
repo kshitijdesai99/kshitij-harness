@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"kh/internal/backend"
 	"kh/internal/config"
 	"kh/internal/provider"
 	"kh/internal/webui"
@@ -36,6 +37,8 @@ type fakeBackend struct {
 	stoppedAddr string
 	deletedID   string
 	files       map[string]string
+	providers   []webui.ProviderModuleView
+	savedKeys   map[string]string
 }
 
 func (f *fakeBackend) GetConfig(context.Context) (webui.ConfigPayload, error) {
@@ -208,6 +211,42 @@ func (f *fakeBackend) ResolveLocalFile(_ context.Context, requestedPath string) 
 		return resolved, nil
 	}
 	return "", http.ErrMissingFile
+}
+
+func (f *fakeBackend) ListProviders(context.Context) ([]webui.ProviderModuleView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]webui.ProviderModuleView, len(f.providers))
+	copy(out, f.providers)
+	return out, nil
+}
+
+func (f *fakeBackend) SaveProviderKey(_ context.Context, id, key string) (webui.ProviderModuleView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.savedKeys == nil {
+		f.savedKeys = make(map[string]string)
+	}
+	f.savedKeys[id] = key
+	for i := range f.providers {
+		if f.providers[i].ID == id {
+			f.providers[i].AuthStatus = backend.AuthStatus{
+				Configured: true,
+				Source:     "/tmp/openrouter.key",
+				Detail:     "API key configured",
+			}
+			return f.providers[i], nil
+		}
+	}
+	return webui.ProviderModuleView{
+		ID:       id,
+		AuthKind: backend.AuthAPIKey,
+		AuthStatus: backend.AuthStatus{
+			Configured: true,
+			Source:     "/tmp/openrouter.key",
+			Detail:     "API key configured",
+		},
+	}, nil
 }
 
 func TestServerAPIsAndOriginGuard(t *testing.T) {
@@ -493,5 +532,128 @@ func TestHandleFileServesTextInline(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
 		t.Fatalf("index.html: expected text/html Content-Type, got %q", ct)
+	}
+}
+
+func TestGetProvidersReturnsModulesAndRedactsSecrets(t *testing.T) {
+	const rawSecret = "sk-or-super-secret-value"
+	fb := &fakeBackend{
+		providers: []webui.ProviderModuleView{
+			{
+				ID:          "openai",
+				DisplayName: "OpenAI",
+				Accent:      "#10a37f",
+				AuthKind:    backend.AuthOAuth,
+				AuthStatus:  backend.AuthStatus{Configured: true, Source: "/tmp/codex.json", Detail: "OAuth credentials configured"},
+				Capabilities: backend.Capabilities{
+					Models:       true,
+					Effort:       true,
+					ImportFacets: []backend.Facet{backend.FacetSkills, backend.FacetHooks, backend.FacetRules, backend.FacetMCP},
+				},
+			},
+			{
+				ID:          "agy",
+				DisplayName: "Antigravity",
+				Accent:      "#4285f4",
+				AuthKind:    backend.AuthCLI,
+				AuthStatus:  backend.AuthStatus{Configured: true, Source: "/usr/local/bin/agy", Detail: "Antigravity CLI available"},
+				Capabilities: backend.Capabilities{
+					Models:       true,
+					Effort:       true,
+					ImportFacets: []backend.Facet{backend.FacetSkills, backend.FacetPlugins, backend.FacetHooks, backend.FacetRules, backend.FacetMCP},
+				},
+			},
+			{
+				ID:          "openrouter",
+				DisplayName: "OpenRouter",
+				Accent:      "#6366f1",
+				AuthKind:    backend.AuthAPIKey,
+				EnvVar:      "OPENROUTER_API_KEY",
+				AuthStatus:  backend.AuthStatus{Configured: true, Source: "env:OPENROUTER_API_KEY", Detail: "API key configured"},
+				Capabilities: backend.Capabilities{
+					Models: true,
+				},
+			},
+			{
+				ID:          "local",
+				DisplayName: "Local",
+				Accent:      "#6b7280",
+				AuthKind:    backend.AuthNone,
+				AuthStatus:  backend.AuthStatus{Configured: true, Detail: "Local filesystem assets"},
+				Capabilities: backend.Capabilities{
+					Models:       false,
+					ImportFacets: []backend.Facet{backend.FacetSkills, backend.FacetRules, backend.FacetMCP},
+				},
+			},
+		},
+		savedKeys: map[string]string{"openrouter": rawSecret},
+	}
+
+	srv := webui.NewServer(fb, webui.NewBroker())
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/providers", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/providers: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, rawSecret) {
+		t.Fatalf("GET /api/providers leaked raw secret in response body")
+	}
+
+	var resp struct {
+		Providers []webui.ProviderModuleView `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode GET /api/providers: %v", err)
+	}
+	gotIDs := make(map[string]webui.ProviderModuleView, len(resp.Providers))
+	for _, p := range resp.Providers {
+		gotIDs[p.ID] = p
+	}
+	for _, want := range []string{"openai", "agy", "openrouter", "local"} {
+		mod, ok := gotIDs[want]
+		if !ok {
+			t.Fatalf("missing provider %q in response: %+v", want, resp.Providers)
+		}
+		imp := mod.Config.Imports
+		if len(imp.Skills) != 0 || len(imp.Plugins) != 0 || len(imp.Hooks) != 0 || len(imp.Rules) != 0 || len(imp.MCP) != 0 {
+			t.Fatalf("provider %q expected empty default imports, got %+v", want, imp)
+		}
+	}
+}
+
+func TestPostProviderKeySavesKey(t *testing.T) {
+	fb := &fakeBackend{
+		providers: []webui.ProviderModuleView{
+			{
+				ID:          "openrouter",
+				DisplayName: "OpenRouter",
+				AuthKind:    backend.AuthAPIKey,
+				EnvVar:      "OPENROUTER_API_KEY",
+				AuthStatus:  backend.AuthStatus{Configured: false},
+			},
+		},
+	}
+
+	srv := webui.NewServer(fb, webui.NewBroker())
+	req := httptest.NewRequest(http.MethodPost, "/api/providers/openrouter/key", strings.NewReader(`{"api_key":"sk-or-test"}`))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/providers/openrouter/key: expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "sk-or-test") {
+		t.Fatalf("POST /api/providers/openrouter/key response leaked raw key: %s", body)
+	}
+	var view webui.ProviderModuleView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !view.AuthStatus.Configured {
+		t.Fatalf("expected auth_status.configured == true, got %+v", view.AuthStatus)
+	}
+	if fb.savedKeys["openrouter"] != "sk-or-test" {
+		t.Fatalf("expected backend to receive saved key, got %q", fb.savedKeys["openrouter"])
 	}
 }

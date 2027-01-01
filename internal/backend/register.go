@@ -131,7 +131,8 @@ func registerBuiltins(r *Registry) {
 		ListModels: func(ctx context.Context, cfg config.ProviderConfig) ([]provider.ModelInfo, error) {
 			return openrouter.ListModels(ctx, cfg)
 		},
-		Login: openrouter.Login,
+		Login:      openrouter.Login,
+		SaveAPIKey: openrouter.SaveAPIKey,
 		AuthStatus: func(_ context.Context, cfg config.ProviderConfig) AuthStatus {
 			configured, source := openrouter.AuthStatus(cfg)
 			if configured {
