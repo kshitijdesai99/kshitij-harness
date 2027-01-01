@@ -10,7 +10,7 @@ Use this map to find the owning package; linked feature pages explain behavior a
 |---|---|---|
 | [`cmd/kh`](../cmd/kh/) | CLI entry points, chat lifecycle, and application wiring | [Chat modes](chat-modes.md), [native agents](native-agents.md) |
 | [`internal/agent`](../internal/agent/) | Model/tool turn orchestration | [Execution loop](execution.md) |
-| [`internal/backend`](../internal/backend/) | Provider construction and selection | [Provider state](provider-state.md) |
+| [`internal/backend`](../internal/backend/) | Pluggable `ProviderModule` registry, provider construction, and user-home ecosystem scanners | [Provider state](provider-state.md), [project configuration](project-configuration.md) |
 | [`internal/browser`](../internal/browser/) | Isolated CDP browser controller, origin guardrails, and sandboxed screenshots | [Browser use](browser-use.md) |
 | [`internal/config`](../internal/config/) | Defaults and persisted configuration | [Model settings](model-settings.md) |
 | [`internal/delegation`](../internal/delegation/) | Bounded task handoffs and verified-state Git push | [Native agents](native-agents.md#task-handoffs), [shell operations](shell.md#verified-git-push) |
@@ -21,7 +21,7 @@ Use this map to find the owning package; linked feature pages explain behavior a
 | [`internal/learn`](../internal/learn/) | Background extraction and learning safeguards | [Learning queue](learning-queue.md), [origin protections](learning-origin.md) |
 | [`internal/memory`](../internal/memory/) | Versioned storage, retrieval, and reference bundles | [Knowledge store](knowledge-store.md), [hybrid retrieval](hybrid-retrieval.md), [portability](procedure-portability.md) |
 | [`internal/mcp`](../internal/mcp/) | Trusted external MCP connections and protocol calls | [Project configuration](project-configuration.md) |
-| [`internal/projectconfig`](../internal/projectconfig/) | Filesystem configuration discovery, validated assignment foundations and capability references | [Project configuration](project-configuration.md) |
+| [`internal/projectconfig`](../internal/projectconfig/) | Workspace-local discovery, opt-in user-home imports, validated assignment foundations, and capability references | [Project configuration](project-configuration.md) |
 | [`internal/provider`](../internal/provider/) | Provider contract and protocol adapters | [Provider state](provider-state.md), [connection recovery](connection-recovery.md) |
 | [`internal/session`](../internal/session/) | Saved session files and state | [Saved sessions](saved-sessions.md) |
 | [`internal/terminal`](../internal/terminal/) | Input, rendering, and terminal feedback | [Input](input.md), [Markdown](markdown.md), [feedback](terminal-feedback.md) |
@@ -30,7 +30,7 @@ Use this map to find the owning package; linked feature pages explain behavior a
 
 ## Application and turn loop
 
-The [CLI](../cmd/kh/main.go) selects configuration, opens stores, and assembles tools. The [chat lifecycle](../cmd/kh/chat.go) manages retrieval, learning, persistence, and controls. The [runner](../internal/agent/loop.go) needs only the provider's `Step` method:
+The [CLI](../cmd/kh/main.go) selects configuration, opens stores, and assembles tools. A shared [session bootstrap](../cmd/kh/bootstrap.go) wires tool registration, capability checks (including graceful omission of `enable_web_search` when a provider omits `provider.OnDemandWebSearch`), and workspace-local plus opt-in project configuration across CLI, Web UI, and workers. The [chat lifecycle](../cmd/kh/chat.go) manages retrieval, `memory_provider` routing for background learning, persistence, and controls. The [runner](../internal/agent/loop.go) needs only the provider's `Step` method:
 
 ![Chat and memory flow: recall for the answer, selective learning in the background](../diagrams/memory-architecture.svg)
 
@@ -52,7 +52,9 @@ Each agent retains its own provider conversation. Shared first-line task summari
 
 ## Provider-owned history
 
-The [provider contract](../internal/provider/provider.go) owns protocol state, save/load, replay, settings, native image generation (`ImageGenerator`), and usage metrics. The [backend selector](../internal/backend/backend.go) supports **OpenAI / Codex** (`codex`) and **Antigravity** (`antigravity` / `agy`), with live model catalog discovery and in-place provider switching in the [Web UI](web-ui.md).
+The [provider contract](../internal/provider/provider.go) owns protocol state, save/load, replay, settings, native image generation (`ImageGenerator`), optional on-demand web search (`OnDemandWebSearch`), and usage metrics. The [`ProviderModule` registry](../internal/backend/registry.go) in [the backend package](../internal/backend/register.go) registers **OpenAI** (`openai`, alias `codex`), **Antigravity** (`agy`, alias `antigravity`), **OpenRouter** (`openrouter`), and the asset-only **`local`** module (shared `~/.agents` and `~/.claude` ecosystem assets; `Capabilities.Models` is `false`).
+
+[OpenRouter](../internal/provider/openrouter/client.go) implements an OpenAI-compatible Chat Completions SSE client, fetches its `/models` catalog, authenticates via `OPENROUTER_API_KEY` (or a `0600` key file at `~/.kh/openrouter.key`), and omits `OnDemandWebSearch`. Interactive chats support `/provider [id]` to change the default provider for new sessions, and the [Web UI](web-ui.md) supports live model catalog discovery and in-place provider switching. Background learning hooks route through `memory_provider` when configured, falling back to `MemoryModel` prefix inference when unset.
 
 [Provider state](provider-state.md) defines failed-step cleanup. [Saved sessions](saved-sessions.md) persist conversations; [steering](steering.md) controls active turns; [compaction](compaction.md) summarizes working context.
 

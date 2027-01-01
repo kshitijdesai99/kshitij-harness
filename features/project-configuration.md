@@ -6,11 +6,19 @@ Introduced **2026-10-30** · commit `752f184`.
 
 ## Discovery and precedence
 
-- kh reads home configuration and ancestor directories from filesystem root through the startup working directory; this works outside Git repositories too.
+- Session startup uses `LoadOptions{SkipHomeAncestors: true}` to read workspace-local ancestor directories below `$HOME` (and filesystem root through the startup working directory when outside `$HOME`) while skipping `$HOME` and ancestors at or above it; this works outside Git repositories too. See [user-home provider imports](#user-home-provider-imports) for opting into personal home assets.
 - At each ancestor, plain `CLAUDE.md` then `AGENTS.md` entry points are loaded before dot-directory configuration. More specific locations override less specific ones. At the same level, kh searches `.claude`, then `.codex`, then `.agents`. The last matching definition wins. Move any configuration from the retired `.agent` directory into `.agents`, checking for conflicts first.
 - For project discovery under `.codex`, kh reads only `skills/<name>/SKILL.md` from visible skill directories. It skips internal skills such as `.system`, settings, MCP declarations and session data. [Personal Codex hooks](#personal-codex-hooks) use separate home-only discovery.
 - Each of the three roots accepts a directory symlink at `skills/<name>`. For example, linking `~/.codex/skills/review` to a checkout containing a regular `SKILL.md` exposes `/review`. Home links may point outside the home directory. Project links must resolve within the directory containing the configuration root. kh reads only the regular `SKILL.md` file in a linked directory and uses the link name for the command. Broken links appear in `/project diagnostics`.
 - Startup discovery, settings, and the capability catalog are loaded at launch. **Restart kh to refresh startup configuration**; resuming a saved session does not reload an already-running process. Explicit capability loads reread the indexed file. For another existing target, use the directory-scoped tools below; these do not change startup settings, slash commands, or MCP connections.
+
+## User-home provider imports
+
+User-home assets stay unchecked by default and load only when explicitly opted into `providers.<id>.imports` in `~/.kh/config.json` (or under **Settings -> Providers & Imports** in the [Web UI](web-ui.md)) while `providers.<id>.enabled` is active (`true` when unset). Read-only scanners discover available items per provider module:
+
+- **`openai` (alias `codex`):** `~/.codex/skills/<name>/SKILL.md`, `~/.codex/AGENTS.md`, `~/.codex/rules/*.md`, `~/.codex/hooks.json` (`codex-home`), and `~/.codex/mcp.json` or `~/.codex/.mcp.json`.
+- **`agy` (alias `antigravity`):** `~/.gemini/config/plugins/<name>/` (loads nested `skills/*/SKILL.md` and `rules/*.{md,txt,rst,adoc}` as a bundle; `hooks.json` files inside `agy` plugins are ignored), `~/.gemini/config/skills` and `~/.gemini/skills`, `~/.gemini/GEMINI.md` and `~/.gemini/config/rules/*.md`, plus `~/.gemini/mcp.json`, `~/.gemini/.mcp.json`, and `~/.gemini/config/mcp.json`.
+- **`local` (asset-only):** shared `~/.agents`, `~/.claude`, `~/AGENTS.md`, `~/CLAUDE.md`, and `~/.mcp.json` (`Capabilities.Models` is `false`).
 
 ## Runtime memory policy
 
@@ -108,7 +116,7 @@ This reads existing local bundles only: kh does not resolve marketplaces, downlo
 
 ## Personal Codex hooks
 
-To reuse your own session procedures, review `~/.codex/hooks.json` and its scripts. Run `kh plugins list` and check the `codex-home` row and home path. Use [the trust commands](#plugin-hooks) with that row’s full fingerprint and restart kh. The grant covers the supported declarations and script contents together. Editing a script invalidates the grant. Review changes before granting trust again. Project-local `.codex/hooks.json` files are ignored.
+To reuse your own session procedures, personal Codex hooks require two explicit gates. First, enable `codex-home` under `providers.openai.imports.hooks` in `~/.kh/config.json` (or in **Settings -> Providers & Imports**). Second, review `~/.codex/hooks.json` and its scripts, run `kh plugins list` to check the `codex-home` row and home path, and run [the CLI trust command](#plugin-hooks) (`kh plugins trust TRUST_ID`) with that row's full fingerprint before restarting kh. The grant covers the supported declarations and script contents together. Editing a script invalidates the grant. Review changes before granting trust again. Project-local `.codex/hooks.json` files are ignored.
 
 The supported subset uses command hooks for `SessionStart`, `UserPromptSubmit` and `Stop`. Use a direct invocation such as `/usr/bin/python3 -I "$HOME/.codex/hooks/workspace.py"`. The other supported interpreters are `/bin/sh` and `/bin/bash`, with the same quoted script path and no flags. Scripts must be regular files directly under `~/.codex/hooks/`. kh checks the script fingerprint before each call and uses the same [runtime limits](#runtime-bounds) as plugin hooks.
 
@@ -236,8 +244,11 @@ This is a supported subset of filesystem configuration and local plugin content,
 | 2027-01-01 | Added multiline and standalone skill selection with a persistent badge for successful loads. | [Selection tests](../internal/projectconfig/test/skill_selection_test.go), [provider and archive test](../cmd/kh/test/project_config_test.go) |
 | 2027-01-01 | Added linked skill directories and replaced `.agent` discovery with a skills-only scan of project `.codex` so shared skills can be reused without indexing private Codex state. | [Release note](../release-notes/2027-01-01.md) |
 | 2027-01-01 | Added separately trusted home hooks so personal preferences and session records can follow a resumed chat without granting project scripts access. | [Lifecycle tests](../cmd/kh/test/codex_home_hooks_test.go) |
+| 2027-01-01 | Added workspace-local boundary (`SkipHomeAncestors`) and strict opt-in user-home ecosystem imports across `openai`, `agy`, and `local`, with double-gated `codex-home` hooks. | `eda7ee4`, `b84a5b8`, `c435e39`, `388aaed` |
 
 ## Inspect
+
+- [Opt-in import loader](../internal/projectconfig/imports.go), [import tests](../internal/projectconfig/test/imports_test.go), [provider scanners](../internal/backend/discover_openai.go), [Agy scanner](../internal/backend/discover_agy.go), [local scanner](../internal/backend/discover_local.go), and [scanner tests](../internal/backend/test/discover_test.go).
 
 - [Personal hook discovery](../internal/projectconfig/codex_hooks.go), [trust boundaries](../internal/projectconfig/test/codex_hooks_test.go) and [startup, submission, Stop and resume tests](../cmd/kh/test/codex_home_hooks_test.go).
 - Skill discovery tests cover [root precedence and project link boundaries](../internal/projectconfig/test/projectconfig_test.go) and [link retargeting](../internal/projectconfig/test/foundation_test.go).

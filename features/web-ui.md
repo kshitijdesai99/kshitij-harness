@@ -10,13 +10,13 @@ Introduced **2026-12-22** · commit `cc1bfbc`.
 
 The browser opens at `http://127.0.0.1:4820` by default. If the port is busy, kh picks another local port and prints the address in the terminal. Use `kh ui -no-open` to start the server without opening a browser.
 
-- **Providers.** Switch between OpenAI Codex and Google Antigravity between turns. The new provider receives recent messages and selected tool output from the same session. The model picker loads each provider’s live catalogue. Choose reasoning effort directly for Codex. For Antigravity, kh uses the effort specified in the model name when available.
+- **Providers.** Switch between registered model providers (`openai`, `agy`, and `openrouter`) between turns. The new provider receives recent messages and selected tool output from the same session. A metadata-driven `ModelPicker` uses provider capabilities from `GET /api/providers` and live catalogs from `/api/models`, showing effort controls (`capabilities.effort_levels`) only for providers that support reasoning effort.
 - **Sessions.** Search, fork, compact or delete chats in the sidebar. Worker sessions appear under their parent. Deleting the parent also removes its child sessions. kh uses `gemini-helium-low` for automatic titles when available.
 - **Workers.** Continue chatting while workers run. The manager receives a notification when a worker finishes. Open the nested session or the **Workers** drawer to review its work.
 - **Files.** View workspace images inline and click to enlarge them. The `/api/file` endpoint restricts access as described [below](#security).
 - **Memory & Learning.** Search, add, forget or pin critical notes. You can also enable hybrid retrieval and background learning. The Memory icon indicates when kh used recall.
 - **Stats.** Monitor live telemetry refreshed over SSE: last turn and context fill, cumulative session and workspace analytics, recent turns, knowledge store and hybrid ONNX retrieval health, tool call leaderboard, worker capacity and phase timings, bootstrap prompt budget, provider catalogs, MCP connectors, and project configuration.
-- **Config.** Review and save settings in `~/.kh/config.json`. kh validates changes before saving.
+- **Config.** Review and save settings in `~/.kh/config.json`. kh validates changes (including `provider` and `memory_provider` against registered model providers) before saving. Under **Providers & Imports**, toggle provider `enabled` flags, save write-only API keys (`POST /api/providers/{id}/key`), and opt into user-home `skills`, `plugins`, `hooks`, `rules`, and `mcp` imports across `openai`, `agy`, and the asset-only `local` module (all unchecked by default; see [user-home provider imports](project-configuration.md#user-home-provider-imports)). Hook rows display `Trusted` or `Untrusted` status, and granting hook trust still requires CLI `kh plugins trust`. Under **Background Learning**, set **Learning Provider** (`memory_provider`) independently of the active chat provider (`gpt-6.2-sol` is the default custom model suggestion).
 
 ### Equations in replies
 
@@ -35,6 +35,7 @@ Vite builds the React frontend into `internal/webui/dist/`. Go embeds those asse
 - The server listens on loopback (`127.0.0.1`) by default. Keep this default for local use. The `-addr` flag overrides the listening address.
 - Mutating HTTP endpoints enforce same-origin checks against `Origin` / `Sec-Fetch-Site`.
 - `/api/file` resolves symlinks and confines reads to the workspace, the system temporary directory and `/tmp`. It rejects `.env` and `.env.*` files.
+- `POST /api/providers/{id}/key` is write-only: keys are saved locally (`0600` for `~/.kh/openrouter.key`) and omitted from `GET /api/providers` and `GET /api/config` responses.
 
 ## Evolution
 
@@ -42,13 +43,15 @@ Vite builds the React frontend into `internal/webui/dist/`. Go embeds those asse
 |---|---|---|
 | 2026-12-22 | Added embedded Web UI (`kh ui`), tmux-free headless workers, Antigravity + OpenAI live model catalogs, nested worker sessions, async `delegate` wakeup, dedicated Memory/Stats/Config pages, and inline workspace image serving. | `cc1bfbc` |
 | 2027-01-01 | Added backslash math delimiters and same-line double-dollar display equations. Incomplete blocks wait for their closing delimiter during streaming. | Working tree |
+| 2027-01-01 | Added `GET /api/providers`, `POST /api/providers/{id}/key`, capability-driven `ModelPicker`, **Providers & Imports** opt-in controls across `openai`, `agy`, and `local`, and **Learning Provider** (`memory_provider`) settings. | `1b3f2de`, `85ff2b4` |
 
 ## Inspect
 
 - [Web UI wiring](../cmd/kh/ui.go) and [headless worker transport](../cmd/kh/headless.go)
 - [HTTP/SSE server & embedded assets](../internal/webui/)
 - [Frontend source](../web/src/), [TeX parser](../web/src/components/remarkTex.ts) and [rendering tests](../web/test/markdown.test.mjs) (`npm test` from `web/`)
-- [Antigravity provider](../internal/provider/antigravity/) and [Codex catalog](../internal/provider/codex/catalog.go)
-- [Server tests](../internal/webui/test/server_test.go) and [headless worker tests](../cmd/kh/test/headless_worker_test.go)
+- [Provider registry](../internal/backend/registry.go), [OpenRouter provider](../internal/provider/openrouter/), [Antigravity provider](../internal/provider/antigravity/) and [Codex catalog](../internal/provider/codex/catalog.go)
+- [Metadata-driven model picker](../web/src/components/ModelPicker.tsx), [settings page](../web/src/components/SettingsPage.tsx), [provider import helpers](../web/src/providerImports.ts), and [provider UI tests](../web/test/providers.test.mjs)
+- [Server tests](../internal/webui/test/server_test.go), [provider endpoint tests](../cmd/kh/ui_providers_test.go), and [headless worker tests](../cmd/kh/test/headless_worker_test.go)
 
 [Feature index](README.md)
