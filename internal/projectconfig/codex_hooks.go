@@ -26,6 +26,10 @@ func CodexHomeHooks() ([]Hook, []string) {
 // CodexHomeHooksIn discovers personal Codex home hooks under an explicit home
 // directory without mutating process environment variables.
 func CodexHomeHooksIn(home string) ([]Hook, []string) {
+	return codexHomeHooksIn(home, nil)
+}
+
+func codexHomeHooksIn(home string, trace *sourceTrace) ([]Hook, []string) {
 	if home == "" {
 		return nil, nil
 	}
@@ -35,13 +39,13 @@ func CodexHomeHooksIn(home string) ([]Hook, []string) {
 	}
 	root := filepath.Join(home, ".codex")
 	path := filepath.Join(root, "hooks.json")
-	if _, err := os.Lstat(path); os.IsNotExist(err) {
+	l := loader{config: &Config{}, trace: trace}
+	if _, err := l.lstat(path); os.IsNotExist(err) {
 		return nil, nil
 	}
-	if err := safeAssetPath(path, root); err != nil {
+	if err := l.safePath(path, root); err != nil {
 		return nil, []string{err.Error()}
 	}
-	l := loader{config: &Config{}}
 	data, ok := l.read(path)
 	if !ok {
 		return nil, l.config.Warnings
@@ -67,7 +71,7 @@ func CodexHomeHooksIn(home string) ([]Hook, []string) {
 			continue
 		}
 		script := filepath.Join(root, "hooks", match[2])
-		if err := safeAssetPath(script, root); err != nil {
+		if err := l.safePath(script, root); err != nil {
 			l.warn(path, err.Error())
 			continue
 		}

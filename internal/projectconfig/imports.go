@@ -63,13 +63,17 @@ func (l *loader) loadSelectedSkill(item SelectedImport) {
 	if item.Path == "" {
 		return
 	}
+	if l.trace != nil {
+		l.trace.stat(item.Path)
+	}
 	skillPath := item.Path
 	if info, err := os.Stat(skillPath); err == nil && info.IsDir() {
 		skillPath = filepath.Join(skillPath, "SKILL.md")
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(skillPath))
+	parentDir := filepath.Dir(skillPath)
+	parent, err := filepath.EvalSymlinks(parentDir)
 	if l.trace != nil {
-		l.trace.record(sourceKey{item.Path, "skill-target"}, filepath.Join(parent, filepath.Base(skillPath)))
+		l.trace.record(sourceKey{parentDir, "skill-target"}, parent)
 	}
 	if err != nil {
 		l.warn(item.Path, "unresolved selected skill path skipped")
@@ -127,34 +131,36 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 
 	// Load plugin nested skills (<bundleDir>/skills/*/SKILL.md).
 	skillsDir := filepath.Join(resolved, "skills")
-	if entries, err := l.readDir(skillsDir); err == nil {
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || sensitive(name) {
-				continue
-			}
-			entryPath := filepath.Join(skillsDir, name)
-			if entry.Type()&os.ModeSymlink != 0 {
-				target, err := filepath.EvalSymlinks(entryPath)
-				if l.trace != nil {
-					l.trace.record(sourceKey{entryPath, "skill-target"}, target)
-				}
-				if err != nil {
-					l.warn(entryPath, "unresolved plugin skill symlink skipped")
+	if info, err := l.lstat(skillsDir); err == nil && info.IsDir() {
+		if entries, err := l.readDir(skillsDir); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") || sensitive(name) {
 					continue
 				}
-				if tInfo, err := l.lstat(target); err == nil && tInfo.IsDir() {
-					l.command(name, filepath.Join(target, "SKILL.md"))
+				entryPath := filepath.Join(skillsDir, name)
+				if entry.Type()&os.ModeSymlink != 0 {
+					target, err := filepath.EvalSymlinks(entryPath)
+					if l.trace != nil {
+						l.trace.record(sourceKey{entryPath, "skill-target"}, target)
+					}
+					if err != nil {
+						l.warn(entryPath, "unresolved plugin skill symlink skipped")
+						continue
+					}
+					if tInfo, err := l.lstat(target); err == nil && tInfo.IsDir() {
+						l.command(name, filepath.Join(target, "SKILL.md"))
+						if _, ok := l.config.Commands[name]; ok {
+							l.config.commandRoots[name] = resolved
+						}
+					}
+					continue
+				}
+				if entry.IsDir() {
+					l.command(name, filepath.Join(entryPath, "SKILL.md"))
 					if _, ok := l.config.Commands[name]; ok {
 						l.config.commandRoots[name] = resolved
 					}
-				}
-				continue
-			}
-			if entry.IsDir() {
-				l.command(name, filepath.Join(entryPath, "SKILL.md"))
-				if _, ok := l.config.Commands[name]; ok {
-					l.config.commandRoots[name] = resolved
 				}
 			}
 		}
@@ -163,15 +169,17 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 	// Load plugin nested rules (<bundleDir>/rules/*.{md,txt,rst,adoc}).
 	// Plugin hooks.json files are intentionally ignored in this phase.
 	rulesDir := filepath.Join(resolved, "rules")
-	if entries, err := l.readDir(rulesDir); err == nil {
-		for _, entry := range entries {
-			name := entry.Name()
-			if strings.HasPrefix(name, ".") || sensitive(name) || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-				continue
-			}
-			ext := strings.ToLower(filepath.Ext(name))
-			if ext == ".md" || ext == ".txt" || ext == ".rst" || ext == ".adoc" {
-				l.rule(filepath.Join(rulesDir, name))
+	if info, err := l.lstat(rulesDir); err == nil && info.IsDir() {
+		if entries, err := l.readDir(rulesDir); err == nil {
+			for _, entry := range entries {
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") || sensitive(name) || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(name))
+				if ext == ".md" || ext == ".txt" || ext == ".rst" || ext == ".adoc" {
+					l.rule(filepath.Join(rulesDir, name))
+				}
 			}
 		}
 	}
@@ -246,7 +254,7 @@ func (l *loader) loadSelectedMCP(item SelectedImport) {
 
 func (l *loader) loadSelectedHook(item SelectedImport) {
 	if item.Provider == "openai" || item.ID == "codex-home" {
-		hooks, warnings := CodexHomeHooksIn(l.home)
+		hooks, warnings := codexHomeHooksIn(l.home, l.trace)
 		l.config.Hooks = append(l.config.Hooks, hooks...)
 		l.config.Warnings = append(l.config.Warnings, warnings...)
 	}

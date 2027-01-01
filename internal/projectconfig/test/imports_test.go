@@ -173,3 +173,177 @@ func TestFoundationCacheInvalidatesOnSelectionChange(t *testing.T) {
 		t.Fatalf("expected identical Ref.ID on cache hit: %q != %q", snap1Again.Ref.ID, snap1.Ref.ID)
 	}
 }
+
+func TestResolveWithOptionsDirectoryAndMissingSkillPaths(t *testing.T) {
+	home := t.TempDir()
+	repoDir := filepath.Join(home, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	skillDir := filepath.Join(home, ".agents", "skills", "ask")
+	write(t, skillDir, "SKILL.md", "---\nname: ask\ndescription: Ask\n---\nASK_BODY")
+
+	cache := projectconfig.NewFoundationCache()
+	ctx := context.Background()
+
+	// Directory path as SelectedImport.Path should succeed and be cacheable.
+	dirOpts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{Provider: "local", ID: "ask", Name: "ask", Path: skillDir, Facet: "skills"},
+		},
+	}
+	snap1, err := cache.ResolveWithOptions(ctx, repoDir, dirOpts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions (dir skill) #1 error: %v", err)
+	}
+	if _, ok := snap1.Config.Commands["ask"]; !ok {
+		t.Fatalf("expected 'ask' skill from directory path, commands=%v", snap1.Config.CommandNames())
+	}
+	snap2, err := cache.ResolveWithOptions(ctx, repoDir, dirOpts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions (dir skill) #2 error: %v", err)
+	}
+	if !snap2.Hit {
+		t.Fatalf("expected cache hit for directory skill path, got Hit=false reason=%q", snap2.Reason)
+	}
+
+	// Missing skill whose parent directory was deleted should not error and should be cacheable.
+	missingPath := filepath.Join(home, ".agents", "skills", "deleted-parent", "SKILL.md")
+	missingOpts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{Provider: "local", ID: "deleted", Name: "deleted", Path: missingPath, Facet: "skills"},
+		},
+	}
+	mSnap1, err := cache.ResolveWithOptions(ctx, repoDir, missingOpts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions (missing skill) #1 error: %v", err)
+	}
+	if mSnap1.Reason == "uncacheable_sources" {
+		t.Fatalf("expected missing skill to remain cacheable, got reason=%q", mSnap1.Reason)
+	}
+	mSnap2, err := cache.ResolveWithOptions(ctx, repoDir, missingOpts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions (missing skill) #2 error: %v", err)
+	}
+	if !mSnap2.Hit {
+		t.Fatalf("expected cache hit for missing skill path, got Hit=false reason=%q", mSnap2.Reason)
+	}
+}
+
+func TestResolveWithOptionsSingleFacetPluginCacheable(t *testing.T) {
+	home := t.TempDir()
+	repoDir := filepath.Join(home, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	plugDir := filepath.Join(home, ".gemini", "config", "plugins", "skills-only")
+	write(t, plugDir, "plugin.json", `{"name":"skills-only"}`)
+	write(t, plugDir, "skills/p-skill/SKILL.md", "---\nname: p-skill\ndescription: Skill only\n---\nBODY")
+
+	opts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{
+				Provider:  "agy",
+				ID:        "skills-only",
+				Name:      "skills-only",
+				Path:      filepath.Join(plugDir, "plugin.json"),
+				Facet:     "plugins",
+				BundleDir: plugDir,
+			},
+		},
+	}
+
+	cache := projectconfig.NewFoundationCache()
+	ctx := context.Background()
+
+	snap1, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #1 error: %v", err)
+	}
+	if snap1.Reason == "uncacheable_sources" {
+		t.Fatalf("single-facet plugin should be cacheable, got reason=%q", snap1.Reason)
+	}
+
+	snap2, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #2 error: %v", err)
+	}
+	if !snap2.Hit || snap2.Reason != "validated" {
+		t.Fatalf("expected cache hit on single-facet plugin, got Hit=%v reason=%q", snap2.Hit, snap2.Reason)
+	}
+
+	// Adding rules/ later should invalidate the cached snapshot.
+	write(t, plugDir, "rules/late.md", "LATE_PLUGIN_RULE")
+	snap3, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #3 error: %v", err)
+	}
+	if snap3.Hit || snap3.Reason != "sources_changed" {
+		t.Fatalf("expected invalidation after adding rules/, got Hit=%v reason=%q", snap3.Hit, snap3.Reason)
+	}
+	if !strings.Contains(snap3.Config.Prompt, "LATE_PLUGIN_RULE") {
+		t.Fatalf("expected newly added plugin rule in Prompt, got: %q", snap3.Config.Prompt)
+	}
+}
+
+func TestResolveWithOptionsTracksSelectedCodexHooks(t *testing.T) {
+	home := t.TempDir()
+	repoDir := filepath.Join(home, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, home, ".codex/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/bin/sh \"$HOME/.codex/hooks/finish.sh\""}]}]}}`)
+	write(t, home, ".codex/hooks/finish.sh", "#!/bin/sh\necho v1\n")
+
+	opts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{Provider: "openai", ID: "codex-home", Name: "codex-home", Facet: "hooks"},
+		},
+	}
+
+	cache := projectconfig.NewFoundationCache()
+	ctx := context.Background()
+
+	snap1, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #1 error: %v", err)
+	}
+	if len(snap1.Config.Hooks) != 1 || snap1.Config.Hooks[0].TrustID == "" {
+		t.Fatalf("expected 1 codex home hook with TrustID, got: %+v", snap1.Config.Hooks)
+	}
+
+	snap2, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #2 error: %v", err)
+	}
+	if !snap2.Hit {
+		t.Fatalf("expected cache hit for unchanged codex hooks, got Hit=false reason=%q", snap2.Reason)
+	}
+
+	// Modify the hook script and verify cache invalidation + updated TrustID.
+	write(t, home, ".codex/hooks/finish.sh", "#!/bin/sh\necho v2\n")
+	snap3, err := cache.ResolveWithOptions(ctx, repoDir, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions #3 error: %v", err)
+	}
+	if snap3.Hit || snap3.Reason != "sources_changed" {
+		t.Fatalf("expected invalidation after hook script edit, got Hit=%v reason=%q", snap3.Hit, snap3.Reason)
+	}
+	if snap3.Ref.ID == snap1.Ref.ID {
+		t.Fatalf("expected FoundationRef.ID to change after hook script edit")
+	}
+	if len(snap3.Config.Hooks) != 1 || snap3.Config.Hooks[0].TrustID == snap1.Config.Hooks[0].TrustID {
+		t.Fatalf("expected hook TrustID to change after script edit: before=%q after=%+v", snap1.Config.Hooks[0].TrustID, snap3.Config.Hooks)
+	}
+}
