@@ -1483,15 +1483,95 @@ select option {
   gap: 12px;
 }
 
-.active-imports-bar {
+/* Compact the controls first, then wrap whole groups instead of clipping a trigger. */
+.topbar:has(.active-imports-bar) {
+  --control-gap: clamp(4px, 2vw - 26px, 8px);
+  --pill-padding: clamp(5px, 2.5vw - 32px, 10px);
+  padding-inline: clamp(8px, 3vw - 36px, 14px);
+  justify-content: flex-start;
+  height: auto;
+  min-height: 52px;
+  padding-block: 8px;
+  flex-wrap: wrap;
+}
+
+.topbar:has(.active-imports-bar) :is(.topbar-left, .topbar-right, .active-imports-bar) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  width: 100%;
-  max-width: 896px;
-  margin: 0 auto;
-  padding: 8px 18px 0;
+  gap: var(--control-gap);
+}
+
+.topbar:has(.active-imports-bar) .topbar-right {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.topbar:has(.active-imports-bar) .topbar-pill {
+  gap: min(6px, var(--control-gap));
+  padding-inline: var(--pill-padding);
+  white-space: nowrap;
+}
+
+.topbar:has(.active-imports-bar) .page-nav-btn {
+  padding-inline: clamp(3px, 3vw - 41px, 9px);
+  transition-property: background, color, border-color;
+}
+
+.topbar:has(.active-imports-bar) .page-nav {
+  flex-wrap: wrap;
+}
+
+.topbar:has(.active-imports-bar) .model-popover {
+  left: 0;
+  right: auto;
+  max-width: calc(100vw - 28px);
+}
+
+@media (min-width: 1000px) and (max-width: 1399px) {
+  .topbar:has(.active-imports-bar) .topbar-left {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 999px) {
+  .topbar:has(.active-imports-bar) .topbar-right {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 460px) {
+  .active-imports-bar {
+    max-width: 260px;
+  }
+
+  .topbar:has(.active-imports-bar) .effort-select {
+    padding-inline: 4px;
+  }
+}
+
+.active-imports-bar .topbar-pill svg:first-child {
+  color: var(--accent);
+}
+
+.popover-panel.import-list {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  margin: 0;
+  list-style: none;
+  color: var(--text);
+  font-size: 12.5px;
+  min-width: min(220px, 90vw);
+  max-width: min(400px, 90vw);
+  max-height: 60vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.import-list li {
+  padding: 5px 8px;
 }
 
 .active-import-pill {
@@ -3205,6 +3285,11 @@ select option {
   color: var(--text-muted);
 }
 
+.worker-state-label.is-completed-warm {
+  color: var(--ok);
+  font-weight: 500;
+}
+
 .worker-task {
   font-size: 12px;
   color: var(--text-secondary);
@@ -3248,6 +3333,32 @@ select option {
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.mini-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mini-secondary-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.mini-secondary-btn:disabled,
+.mini-danger-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .worker-log-panel {

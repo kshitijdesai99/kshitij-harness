@@ -144,6 +144,10 @@ func runUICommand(ctx context.Context, cfg, fromFile config.Config, resumeLatest
 }
 
 func listenLoopback(requested string) (net.Listener, string, error) {
+	return listenLoopbackWithDefault(requested, "127.0.0.1:4820", os.Stderr)
+}
+
+func listenLoopbackWithDefault(requested, defaultAddr string, warn io.Writer) (net.Listener, string, error) {
 	if requested != "" {
 		ln, err := net.Listen("tcp", requested)
 		if err != nil {
@@ -151,14 +155,18 @@ func listenLoopback(requested string) (net.Listener, string, error) {
 		}
 		return ln, ln.Addr().String(), nil
 	}
-	if ln, err := net.Listen("tcp", "127.0.0.1:4820"); err == nil {
+	if ln, err := net.Listen("tcp", defaultAddr); err == nil {
 		return ln, ln.Addr().String(), nil
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, "", fmt.Errorf("listen loopback: %w", err)
 	}
-	return ln, ln.Addr().String(), nil
+	addr := ln.Addr().String()
+	if warn != nil {
+		fmt.Fprintf(warn, "warning: %s is already in use; serving kh ui on %s instead\n", defaultAddr, addr)
+	}
+	return ln, addr, nil
 }
 
 func openBrowser(url string) {
@@ -371,14 +379,16 @@ func (a *webApp) ActiveSessionID() string {
 
 // AgentTaskResult forwards asynchronous worker conclusions to the active manager
 // session without dumping worker transcripts into the main chat timeline.
-func (a *webApp) AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) {
+// Returns true when delivered or queued to an active root manager session.
+func (a *webApp) AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) bool {
 	a.publishSessions()
 	a.mu.Lock()
 	sess := a.session
 	a.mu.Unlock()
-	if sess != nil && sess.chat != nil && sess.chat.identity.Role != "subagent" {
-		sess.AgentTaskResult(name, taskID, task, conclusion, truncated)
+	if sess != nil && sess.chat != nil && isRootSessionIdentity(sess.chat.identity) {
+		return sess.deliverAgentTaskResult(name, taskID, task, conclusion, truncated)
 	}
+	return false
 }
 
 // DeliverPeerMessage routes direct mid-task `agents send` messages addressed to
@@ -387,7 +397,7 @@ func (a *webApp) DeliverPeerMessage(msg string) {
 	a.mu.Lock()
 	sess := a.session
 	a.mu.Unlock()
-	if sess != nil && sess.chat != nil && sess.chat.identity.Role != "subagent" {
+	if sess != nil && sess.chat != nil && isRootSessionIdentity(sess.chat.identity) {
 		sess.DeliverWorkerNotification(msg)
 	}
 }
@@ -413,6 +423,7 @@ func (a *webApp) startWorkerPoller(ctx context.Context) func() {
 				a.workers = workers
 				a.mu.Unlock()
 				a.broker.Publish(webui.Event{Type: "workers", Data: workers})
+				a.publishSessions()
 			}
 		}
 		poll()
@@ -467,6 +478,10 @@ func (a *webApp) resolveFoundation(ctx context.Context, cfg config.Config) (proj
 	a.foundation = snap
 	a.mu.Unlock()
 	return snap, nil
+}
+
+func isRootSessionIdentity(identity *session.Identity) bool {
+	return identity == nil || (identity.Role != "subagent" && identity.Parent == "")
 }
 
 func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*webChatSession, error) {
@@ -568,7 +583,8 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 
 	// Hold startup actions until any saved history has been hydrated.
 	var startupHookActions []string
-	hooks, err := newPluginLifecycle(cfg, project, a.cwd, id, true, ws.Warning)
+	isRoot := isRootSessionIdentity(saved.Identity)
+	hooks, err := newPluginLifecycle(cfg, project, a.cwd, id, isRoot, ws.Warning)
 	if err != nil {
 		closeMCP()
 		if learner != nil {
@@ -2103,6 +2119,7 @@ type webChatSession struct {
 	lastRecallElapsedMs int64
 	turnCancel          context.CancelFunc
 	turnDone            chan struct{}
+	pendingNotes        []string
 	timeline            []webui.TimelineItem
 	attemptItems        map[string][]string // attemptID -> item IDs for clean rollback marking
 	activeAttemptID     string
@@ -2140,6 +2157,7 @@ func (s *webChatSession) Close() {
 		return
 	}
 	s.closed = true
+	s.pendingNotes = nil
 	cancel := s.turnCancel
 	done := s.turnDone
 	s.mu.Unlock()
@@ -2341,49 +2359,24 @@ func (s *webChatSession) Submit(req webui.SendMessageRequest) error {
 		}
 	}
 ready:
-	turnCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	s.running = true
-	s.activity = "working"
-	s.turnCancel = cancel
-	s.turnDone = done
-	s.mu.Unlock()
-
-	s.publishStatus()
-
 	var triggerTitleText string
 	var triggerSessionID string
-	s.mu.Lock()
 	if !s.titleRequested && text != "" && !strings.HasPrefix(text, "/") && s.chat != nil {
 		s.titleRequested = true
 		triggerTitleText = text
 		triggerSessionID = s.chat.id
 	}
-	s.mu.Unlock()
-	if triggerTitleText != "" && s.onFirstUserMessage != nil {
-		s.onFirstUserMessage(triggerSessionID, triggerTitleText)
-	}
-
-	go func() {
-		defer close(done)
-		defer func() {
-			cancel()
-			s.mu.Lock()
-			s.running = false
-			s.activity = ""
-			s.turnCancel = nil
-			s.turnDone = nil
-			s.pendingImagePreview = ""
-			s.mu.Unlock()
-			s.publishStatus()
-			if s.onTurnFinished != nil {
-				s.onTurnFinished()
-			}
-		}()
+	s.startTurnLocked("working", func(turnCtx context.Context) {
 		if err := s.chat.turn(turnCtx, text); err != nil {
 			s.appendError(err.Error())
 		}
-	}()
+	})
+	s.mu.Unlock()
+
+	s.publishStatus()
+	if triggerTitleText != "" && s.onFirstUserMessage != nil {
+		s.onFirstUserMessage(triggerSessionID, triggerTitleText)
+	}
 	return nil
 }
 
@@ -2627,32 +2620,14 @@ func (s *webChatSession) StartCompact() error {
 		s.mu.Unlock()
 		return fmt.Errorf("session is busy")
 	}
-	turnCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	s.running = true
-	s.activity = "compacting context"
-	s.turnCancel = cancel
-	s.turnDone = done
-	s.mu.Unlock()
-
-	s.publishStatus()
-
-	go func() {
-		defer close(done)
-		defer func() {
-			cancel()
-			s.mu.Lock()
-			s.running = false
-			s.activity = ""
-			s.turnCancel = nil
-			s.turnDone = nil
-			s.mu.Unlock()
-			s.publishStatus()
-		}()
+	s.startTurnLocked("compacting context", func(turnCtx context.Context) {
 		if err := s.chat.compact(turnCtx); err != nil {
 			s.appendError("compact: " + err.Error())
 		}
-	}()
+	})
+	s.mu.Unlock()
+
+	s.publishStatus()
 	return nil
 }
 
@@ -2850,6 +2825,10 @@ func (s *webChatSession) Warning(text string) {
 }
 func (s *webChatSession) Statistics(string) {}
 func (s *webChatSession) AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) {
+	_ = s.deliverAgentTaskResult(name, taskID, task, conclusion, truncated)
+}
+
+func (s *webChatSession) deliverAgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) bool {
 	// Keep worker output out of the main chat timeline (users can inspect the
 	// worker's own nested session in the sidebar or the Workers drawer).
 	// Reactively wake up or notify the manager so it presents the final outcome
@@ -2859,53 +2838,79 @@ func (s *webChatSession) AgentTaskResult(name, taskID string, task *string, conc
 	if trimmed == "" {
 		note = fmt.Sprintf("[from kh:%s] Worker finished task %s with no conclusion text (worker output is not shown directly in the main chat; let the user know the outcome).", name, taskID)
 	}
-	s.DeliverWorkerNotification(note)
+	return s.DeliverWorkerNotification(note)
 }
 
-// DeliverWorkerNotification wakes an idle manager with a worker's completion
-// result, or queues it as a deferred peer notification if a turn is active.
-func (s *webChatSession) DeliverWorkerNotification(note string) {
-	s.mu.Lock()
-	if s.closed || s.chat == nil {
-		s.mu.Unlock()
-		return
-	}
-	if s.running {
-		s.mu.Unlock()
-		select {
-		case s.lines <- note:
-		default:
-		}
-		return
-	}
+// startTurnLocked starts a turn goroutine under s.mu and drains pendingNotes
+// via finishTurnLocked when the turn finishes.
+func (s *webChatSession) startTurnLocked(activity string, fn func(context.Context)) {
 	turnCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	s.running = true
-	s.activity = "reviewing worker result"
+	s.activity = activity
 	s.turnCancel = cancel
 	s.turnDone = done
-	s.mu.Unlock()
-
-	s.publishStatus()
 	go func() {
 		defer close(done)
 		defer func() {
 			cancel()
-			s.mu.Lock()
-			s.running = false
-			s.activity = ""
-			s.turnCancel = nil
-			s.turnDone = nil
-			s.mu.Unlock()
-			s.publishStatus()
-			if s.onTurnFinished != nil {
-				s.onTurnFinished()
-			}
+			s.finishTurn()
 		}()
+		fn(turnCtx)
+	}()
+}
+
+func (s *webChatSession) finishTurn() {
+	s.mu.Lock()
+	s.finishTurnLocked()
+	s.mu.Unlock()
+	s.publishStatus()
+	if s.onTurnFinished != nil {
+		s.onTurnFinished()
+	}
+}
+
+func (s *webChatSession) finishTurnLocked() {
+	s.pendingImagePreview = ""
+	if !s.closed && s.chat != nil && len(s.pendingNotes) > 0 {
+		note := s.pendingNotes[0]
+		s.pendingNotes[0] = ""
+		s.pendingNotes = s.pendingNotes[1:]
+		s.startTurnLocked("reviewing worker result", func(turnCtx context.Context) {
+			if err := s.chat.turn(turnCtx, note); err != nil {
+				s.appendError(err.Error())
+			}
+		})
+		return
+	}
+	s.running = false
+	s.activity = ""
+	s.turnCancel = nil
+	s.turnDone = nil
+}
+
+// DeliverWorkerNotification wakes an idle manager with a worker's completion
+// result, or queues it in pendingNotes if a turn is currently active.
+func (s *webChatSession) DeliverWorkerNotification(note string) bool {
+	s.mu.Lock()
+	if s.closed || s.chat == nil {
+		s.mu.Unlock()
+		return false
+	}
+	if s.running {
+		s.pendingNotes = append(s.pendingNotes, note)
+		s.mu.Unlock()
+		return true
+	}
+	s.startTurnLocked("reviewing worker result", func(turnCtx context.Context) {
 		if err := s.chat.turn(turnCtx, note); err != nil {
 			s.appendError(err.Error())
 		}
-	}()
+	})
+	s.mu.Unlock()
+
+	s.publishStatus()
+	return true
 }
 func (s *webChatSession) StartActivity(phase string) { s.SetActivity(phase) }
 func (s *webChatSession) StopActivity()              { s.SetActivity("") }
@@ -3229,28 +3234,6 @@ func (s *webChatSession) handleTurnStats(stats provider.Stats, elapsed time.Dura
 	s.mu.Lock()
 	s.lastStats = ts
 	s.mu.Unlock()
-	if s.chat != nil && s.chat.archive != nil {
-		modelName, effort := "", ""
-		if s.chat.model != nil {
-			modelName, effort = s.chat.model.Use("", "")
-		}
-		_ = s.chat.archive.AppendTurnStats(session.TurnStatsRecord{
-			Timestamp:     time.Now().UTC(),
-			Provider:      s.chat.backend,
-			Model:         modelName,
-			Effort:        effort,
-			InTokens:      stats.In,
-			CachedTokens:  stats.Cached,
-			OutTokens:     stats.Out,
-			ThinkTokens:   stats.Think,
-			ContextTokens: stats.Context,
-			WindowTokens:  stats.Window,
-			TTFTMs:        stats.TTFT.Milliseconds(),
-			ElapsedMs:     elapsed.Milliseconds(),
-			Attempts:      stats.Attempts,
-			Completed:     stats.Completed,
-		})
-	}
 	s.broker.Publish(webui.Event{Type: "stats", Data: ts})
 }
 

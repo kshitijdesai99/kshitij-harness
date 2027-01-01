@@ -48,7 +48,7 @@ func runTaskWorker(ctx context.Context, cfg, fromFile config.Config, h delegatio
 	console := terminal.NewConsole(stdin, os.Stdout, os.Stderr)
 	defer console.Close()
 	ui := terminal.NewRenderer(console.Stdout(), console.Stderr())
-	e.stopResults = e.startResults(ctx, ui)
+	e.stopResults = e.startResults(ctx, terminalResultPresenter{ui})
 	defer e.stopResults()
 	ui.Activity = terminal.NewActivity(os.Stdout, e.self.Name)
 	defer ui.Activity.Close()
@@ -152,7 +152,7 @@ func runTaskWorker(ctx context.Context, cfg, fromFile config.Config, h delegatio
 		}
 		reportStart = time.Now()
 		if taskErr != nil {
-			conclusion = "Failed: " + taskErr.Error()
+			conclusion = e.failureConclusion(ctx, taskErr)
 			ui.Warning(conclusion)
 		}
 		ui.FlushReply()
@@ -285,6 +285,7 @@ func runWorkerChat(ctx context.Context, cfg, fromFile config.Config, h delegatio
 		observed.SetEventObserver(func(ev provider.Event) error { return archive.Append(session.ArchiveRecord{Event: ev}) })
 	}
 	c := chat{archive: archive, model: p, backend: cfg.Provider, id: id, repo: repoScope, project: project, connectors: connectors, identity: session.NewIdentity("kh:"+e.self.ParentID, e.self.Name), memory: db, memoryActive: active, input: terminalChatInput{console}, ui: terminalChatPresenter{ui}, tools: dispatch, logicalCall: registry.LogicalCall, seen: fromFile, policy: policy, taskFresh: true, budget: memory.Budget{SummaryChars: cfg.SummaryMaxTokens * 4, CriticalChars: cfg.CriticalMemoryChars(), TopInstructions: cfg.TopInstructions, TopGotchas: cfg.TopGotchas, TopKnowledge: cfg.TopKnowledge, TotalChars: cfg.MemoryMaxTokens * 4}}
+	_ = c.save()
 	// learn deliberately nil even after promotion or human input in a worker.
 	timing.ContextMS += time.Since(setupStart).Milliseconds()
 	executionStart := time.Now()
@@ -373,6 +374,7 @@ func runBrowserWorkerChat(ctx context.Context, cfg, fromFile config.Config, h de
 		policy:    tools.NewApprovalPolicy(cfg.Auto),
 		taskFresh: true,
 	}
+	_ = c.save()
 	timing.ContextMS += time.Since(setupStart).Milliseconds()
 	executionStart := time.Now()
 	err = c.turn(ctx, h.Prompt())

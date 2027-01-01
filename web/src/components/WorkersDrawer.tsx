@@ -20,6 +20,14 @@ function isLiveState(state: string): boolean {
   )
 }
 
+function isActiveTaskState(state: string): boolean {
+  return state === 'reserved' || state === 'starting' || state === 'running'
+}
+
+function isCompletedWarm(w: WorkerInfo): boolean {
+  return w.state === 'idle' && Boolean(w.conclusion?.trim())
+}
+
 export function WorkersDrawer({
   open,
   workers,
@@ -110,7 +118,11 @@ export function WorkersDrawer({
         ) : (
           <div className="worker-list">
             {nonRootWorkers.map((w) => {
-              const live = isLiveState(w.state)
+              const completedWarm = isCompletedWarm(w)
+              const activeTask = isActiveTaskState(w.state)
+              const canRetire = w.state === 'idle'
+              const dotClass = completedWarm ? 'dot-completed' : `dot-${w.state}`
+              const stateLabel = completedWarm ? 'completed · warm' : w.state
               const active = selectedId === w.id
               return (
                 <div
@@ -123,12 +135,16 @@ export function WorkersDrawer({
                       className="worker-select-btn"
                       onClick={() => setSelectedId(active ? null : w.id)}
                     >
-                      <span className={`status-dot dot-${w.state}`} />
+                      <span className={`status-dot ${dotClass}`} />
                       <span className="worker-name">{w.name}</span>
                       <span className="worker-badge">{w.role}</span>
-                      <span className="worker-state-label">{w.state}</span>
+                      <span
+                        className={`worker-state-label${completedWarm ? ' is-completed-warm' : ''}`}
+                      >
+                        {stateLabel}
+                      </span>
                     </button>
-                    {live && (
+                    {activeTask ? (
                       <button
                         type="button"
                         className="mini-danger-btn"
@@ -139,7 +155,18 @@ export function WorkersDrawer({
                         <Square size={11} />
                         <span>Stop</span>
                       </button>
-                    )}
+                    ) : canRetire ? (
+                      <button
+                        type="button"
+                        className="mini-secondary-btn"
+                        disabled={stoppingId === w.id}
+                        onClick={() => void handleStop(w)}
+                        title="Retire warm worker"
+                      >
+                        <X size={11} />
+                        <span>Retire</span>
+                      </button>
+                    ) : null}
                   </div>
                   {w.task_summary && (
                     <div className="worker-task">{w.task_summary}</div>

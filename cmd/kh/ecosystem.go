@@ -473,6 +473,17 @@ func (e *ecosystemRuntime) stop(ctx context.Context, address, scope string) (str
 	return fmt.Sprintf("stop requested for %d agent(s)", len(targets)), errors.Join(errs...)
 }
 
+func (e *ecosystemRuntime) failureConclusion(ctx context.Context, err error) string {
+	if errors.Is(err, context.Canceled) && e != nil && e.store != nil {
+		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if self, getErr := e.store.Get(checkCtx, e.self.ID); getErr == nil && self.State == ecosystem.Stopping {
+			return "Stopped by request"
+		}
+	}
+	return "Failed: " + err.Error()
+}
+
 func (e *ecosystemRuntime) conclusion(publicationID string, model provider.Provider, err error) {
 	// Root replies belong to the private user conversation, not to a delegated
 	// task. Promoted descendants still publish their bounded task results.
@@ -483,7 +494,7 @@ func (e *ecosystemRuntime) conclusion(publicationID string, model provider.Provi
 	if err != nil {
 		// A failed step may leave an older assistant reply in provider-owned
 		// history. Never mistake that private prior reply for this task's result.
-		text = "Failed: " + err.Error()
+		text = e.failureConclusion(context.Background(), err)
 	} else if r, ok := model.(provider.LastResponder); ok {
 		text = r.LastResponse()
 	}

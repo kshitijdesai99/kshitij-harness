@@ -183,7 +183,7 @@ export function SettingsPage({
 
   const selectedModelInfo = useMemo(() => {
     if (!draft || !providerCatalog) return undefined
-    return providerCatalog.models.find((m) => m.id === draft.model)
+    return (providerCatalog.models ?? []).find((m) => m.id === draft.model)
   }, [providerCatalog, draft?.model])
 
   const supportsEffort = Boolean(selectedProviderMeta?.capabilities?.effort)
@@ -423,10 +423,10 @@ export function SettingsPage({
 
                   <label className="form-field">
                     <span>Model ID</span>
-                    {providerCatalog && providerCatalog.models.length > 0 ? (
+                    {providerCatalog && (providerCatalog.models ?? []).length > 0 ? (
                       <select
                         value={
-                          providerCatalog.models.some((m) => m.id === draft.model)
+                          (providerCatalog.models ?? []).some((m) => m.id === draft.model)
                             ? draft.model
                             : '__custom__'
                         }
@@ -436,12 +436,12 @@ export function SettingsPage({
                           }
                         }}
                       >
-                        {providerCatalog.models.map((m) => (
+                        {(providerCatalog.models ?? []).map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.display_name} ({m.id})
                           </option>
                         ))}
-                        {!providerCatalog.models.some((m) => m.id === draft.model) && (
+                        {!(providerCatalog.models ?? []).some((m) => m.id === draft.model) && (
                           <option value="__custom__">Custom: {draft.model}</option>
                         )}
                       </select>

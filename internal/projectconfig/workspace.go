@@ -112,15 +112,24 @@ func workspaceTool() tools.Tool {
 			if err != nil {
 				return "", err
 			}
-			info, err := handle.Lstat(".agents")
-			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-				return "", fmt.Errorf("prepare the workspace first: .agents must be a real directory")
+			slashed := filepath.ToSlash(path)
+			if slashed == ".agents" || strings.HasPrefix(slashed, ".agents/") {
+				info, err := handle.Lstat(".agents")
+				if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+					return "", fmt.Errorf("prepare the workspace first: .agents must be a real directory")
+				}
 			}
 			full := filepath.Join(root, path)
 			if err := safeAssetPath(filepath.Dir(full), root); err != nil {
 				return "", err
 			}
-			info, err = handle.Lstat(path)
+			if dir := filepath.Dir(path); dir != "." {
+				dirInfo, err := handle.Lstat(dir)
+				if err != nil || !dirInfo.IsDir() || dirInfo.Mode()&os.ModeSymlink != 0 {
+					return "", fmt.Errorf("decision parent directory must exist inside root")
+				}
+			}
+			info, err := handle.Lstat(path)
 			if err == nil {
 				if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 					return "", fmt.Errorf("decision file must be a regular, non-symlink file")

@@ -81,7 +81,7 @@ export function ModelPicker({
   const currentModelInfo = useMemo<ModelInfo | undefined>(() => {
     for (const cat of effectiveCatalogs) {
       if (cat.id === provider) {
-        const found = cat.models.find((m) => m.id === model)
+        const found = (cat.models ?? []).find((m) => m.id === model)
         if (found) return found
       }
     }
@@ -149,7 +149,7 @@ export function ModelPicker({
                   onClick={() => setActiveTab(cat.id)}
                 >
                   <span>{cat.display_name}</span>
-                  <span className="provider-tab-count">{cat.models.length}</span>
+                  <span className="provider-tab-count">{(cat.models ?? []).length}</span>
                 </button>
               ))}
             </div>
@@ -180,7 +180,7 @@ export function ModelPicker({
             </div>
           )}
 
-          {currentCatalog?.error && currentCatalog.models.length === 0 && (
+          {currentCatalog?.error && (currentCatalog.models ?? []).length === 0 && (
             <div className="model-error-box">
               <AlertCircle size={14} />
               <span>{currentCatalog.error}</span>

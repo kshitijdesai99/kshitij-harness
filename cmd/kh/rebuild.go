@@ -4,6 +4,8 @@ import (
 	"context"
 	"debug/buildinfo"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,22 +78,20 @@ func rebuildBinary(ctx context.Context, starting bool) error {
 	if starting {
 		out = os.Stderr
 	}
-	fmt.Fprintf(out, "Rebuilding %s from %s...\n", exe, repo)
-	cmd := exec.CommandContext(ctx, "go", "build", "-buildmode=exe", "-o", output, "./cmd/kh")
-	cmd.Dir = repo
-	cmd.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
-	cmd.Stdout, cmd.Stderr = out, os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
+	if needFrontend, err := frontendBuildNeeded(repo); err != nil {
+		return fmt.Errorf("check frontend assets; existing binary unchanged: %w", err)
+	} else if needFrontend {
+		if npmPath, lookErr := exec.LookPath("npm"); lookErr == nil {
+			fmt.Fprintf(out, "Building web UI assets in %s...\n", filepath.Join(repo, "web"))
+			if err := runCommandGroup(ctx, repo, nil, out, npmPath, "--prefix", "web", "run", "build"); err != nil {
+				return fmt.Errorf("frontend build failed; existing binary unchanged: %w", err)
+			}
 		}
-		return fmt.Errorf("rebuild failed; existing binary unchanged: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	fmt.Fprintf(out, "Rebuilding %s from %s...\n", exe, repo)
+	buildEnv := append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH)
+	if err := runCommandGroup(ctx, repo, buildEnv, out, "go", "build", "-buildmode=exe", "-o", output, "./cmd/kh"); err != nil {
+		return fmt.Errorf("rebuild failed; existing binary unchanged: %w", err)
 	}
 	info, err := buildinfo.ReadFile(output)
 	if err != nil {
@@ -180,4 +180,72 @@ func isHarnessSource(dir string) bool {
 	}
 	info, err := os.Stat(filepath.Join(dir, "cmd", "kh", "main.go"))
 	return err == nil && info.Mode().IsRegular()
+}
+
+func runCommandGroup(ctx context.Context, dir string, env []string, out io.Writer, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	if env != nil {
+		cmd.Env = env
+	}
+	cmd.Stdout, cmd.Stderr = out, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	return ctx.Err()
+}
+
+func frontendBuildNeeded(repo string) (bool, error) {
+	pkgPath := filepath.Join(repo, "web", "package.json")
+	pkgInfo, err := os.Stat(pkgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	distIndex := filepath.Join(repo, "internal", "webui", "dist", "index.html")
+	distInfo, err := os.Stat(distIndex)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	distMod := distInfo.ModTime()
+	if pkgInfo.ModTime().After(distMod) {
+		return true, nil
+	}
+	srcDir := filepath.Join(repo, "web", "src")
+	if _, err := os.Stat(srcDir); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	stale := false
+	err = filepath.WalkDir(srcDir, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return infoErr
+		}
+		if info.ModTime().After(distMod) {
+			stale = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return stale, err
 }

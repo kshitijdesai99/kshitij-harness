@@ -4,10 +4,19 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"kh/internal/terminal"
 )
 
 type agentResultPresenter interface {
-	AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool)
+	AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) bool
+}
+
+type terminalResultPresenter struct{ terminal.Renderer }
+
+func (t terminalResultPresenter) AgentTaskResult(name, taskID string, task *string, conclusion string, truncated bool) bool {
+	t.Renderer.AgentTaskResult(name, taskID, task, conclusion, truncated)
+	return true
 }
 
 // Capture before any model/tool can spawn children. A new process intentionally
@@ -49,8 +58,9 @@ func (e *ecosystemRuntime) startResults(ctx context.Context, ui agentResultPrese
 					if result.Seq <= e.resultSeq {
 						continue
 					}
-					ui.AgentTaskResult(result.Name, result.TaskID, result.Task, result.Conclusion, result.Truncated)
-					e.resultSeq = result.Seq
+					if ui.AgentTaskResult(result.Name, result.TaskID, result.Task, result.Conclusion, result.Truncated) {
+						e.resultSeq = result.Seq
+					}
 				}
 			}
 		}

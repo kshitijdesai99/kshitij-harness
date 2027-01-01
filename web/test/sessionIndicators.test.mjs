@@ -20,7 +20,7 @@ function render(Component, props) {
   return renderToStaticMarkup(createElement(Component, props))
 }
 
-test('only active session import categories produce pills', () => {
+test('active categories show compact triggers and exact session import lists', () => {
   assert.equal(render(ActiveImportsBar, {}), '')
   assert.equal(render(ActiveImportsBar, { imports: { plugins: [], rules: [] } }), '')
   const html = render(ActiveImportsBar, {
@@ -33,16 +33,19 @@ test('only active session import categories produce pills', () => {
     },
   })
   assert.match(html, /aria-label="Active session imports"/)
-  assert.match(html, /Plugin: kshitij-workflow/)
-  assert.match(html, /Skills: 2/)
-  assert.match(html, /Hooks: 1/)
-  assert.match(html, /Rules active/)
+  assert.deepEqual([...html.matchAll(/<button\b[^>]*>(.*?)<\/button>/g)].map(([, body]) =>
+    body.replace(/<[^>]*>/g, '')
+  ), ['Plugins1', 'Skills2', 'Hooks1', 'Rules1'])
+  assert.equal(html.match(/class="worker-badge"/g)?.length, 4)
+  assert.deepEqual([...html.matchAll(/<ul\b[^>]*>(.*?)<\/ul>/g)].map(([, list]) => list), [
+    '<li>kshitij-workflow</li>', '<li>a</li><li>b</li>', '<li>SessionStart</li>', '<li>common.md</li>',
+  ])
   assert.match(html, /MCP: 1/)
-  assert.match(html, /title="a, b"/)
+  assert.match(html, /title="github"/)
 
   const partial = render(ActiveImportsBar, { imports: { plugins: ['other-plugin'] } })
-  assert.match(partial, /Plugin: other-plugin/)
-  assert.doesNotMatch(partial, /Skills:|Hooks:|Rules active|MCP:/)
+  assert.match(partial, /<li>other-plugin<\/li>/)
+  assert.doesNotMatch(partial, /Skills|Hooks|Rules|MCP:/)
 })
 
 // Mirrors project_capability's host-written output envelope, including plugin roots.

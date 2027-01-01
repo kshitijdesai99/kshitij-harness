@@ -379,7 +379,7 @@ export function App() {
     if (!state?.provider_capabilities?.effort) return []
     for (const cat of catalogs) {
       if (cat.id === state?.provider) {
-        const found = cat.models.find((m) => m.id === state?.model)
+        const found = (cat.models ?? []).find((m) => m.id === state?.model)
         if (found?.supported_efforts?.length) {
           return found.supported_efforts
         }
@@ -512,6 +512,7 @@ export function App() {
             )}
           </div>
         </div>
+        <ActiveImportsBar imports={state?.active_imports} />
 
         <div className="topbar-right">
           {/* Provider & Model Selector */}
@@ -684,8 +685,6 @@ export function App() {
             />
 
             <main className="chat-main">
-          <ActiveImportsBar imports={state?.active_imports} />
-
           <div className="timeline-scroll" ref={scrollRef} onScroll={handleScroll}>
             <div className="timeline-container">
               {!hasConversation && (

@@ -316,3 +316,49 @@ func TestWorkspaceValidationAndBoundedDecisions(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceRecordOutsideDotAgentsWithoutDotAgentsDir(t *testing.T) {
+	_, root := fixture(t)
+	write(t, root, ".git/HEAD", "ref: refs/heads/main")
+	write(t, root, "features/web-ui.md", "# Web UI\n")
+	c := load(t, root)
+
+	// Recording to features/web-ui.md must succeed even when .agents/ does not exist.
+	got, err := runProjectTool(t, c, "workspace", map[string]any{
+		"action":        "record",
+		"directory":     root,
+		"decision_path": "features/web-ui.md",
+		"title":         "External decision log",
+		"rationale":     "Document decisions directly on the owning feature page",
+		"affected":      "features/web-ui.md",
+		"verification":  "Unit test pass",
+		"status":        "implemented",
+	})
+	if err != nil {
+		t.Fatalf("record outside .agents failed: %v", err)
+	}
+	if !strings.Contains(got, "features/web-ui.md") {
+		t.Fatalf("unexpected response: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".agents")); !os.IsNotExist(err) {
+		t.Fatalf("record outside .agents unexpectedly created .agents: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "features/web-ui.md"))
+	if err != nil || !strings.Contains(string(data), "External decision log") {
+		t.Fatalf("decision not appended to features/web-ui.md: %q %v", string(data), err)
+	}
+
+	// Recording inside .agents/ still requires .agents/ to exist.
+	if _, err := runProjectTool(t, c, "workspace", map[string]any{
+		"action":        "record",
+		"directory":     root,
+		"decision_path": ".agents/decisions.md",
+		"title":         "Default decision log",
+		"rationale":     "Requires prepared workspace",
+		"affected":      ".agents/decisions.md",
+		"verification":  "Unit test pass",
+		"status":        "proposed",
+	}); err == nil {
+		t.Fatal("expected record to .agents/decisions.md without .agents dir to fail")
+	}
+}

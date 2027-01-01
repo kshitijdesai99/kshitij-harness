@@ -2,6 +2,8 @@ package test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -248,5 +250,49 @@ func TestRegistryUnknownProviderReturnsError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "openai") || !strings.Contains(err.Error(), "agy") {
 		t.Fatalf("Login error should list registered provider IDs, got: %v", err)
+	}
+}
+
+func TestRegistryCatalogsNeverNilModels(t *testing.T) {
+	reg := backend.NewRegistry()
+	reg.Register(backend.ProviderModule{
+		ID:          "nil-ok",
+		DisplayName: "Nil OK",
+		Capabilities: backend.Capabilities{
+			Models: true,
+		},
+		ListModels: func(ctx context.Context, cfg config.ProviderConfig) ([]provider.ModelInfo, error) {
+			return nil, nil
+		},
+	})
+	reg.Register(backend.ProviderModule{
+		ID:          "nil-err",
+		DisplayName: "Nil Err",
+		Capabilities: backend.Capabilities{
+			Models: true,
+		},
+		ListModels: func(ctx context.Context, cfg config.ProviderConfig) ([]provider.ModelInfo, error) {
+			return nil, errors.New("backend unavailable")
+		},
+	})
+
+	cats := reg.Catalogs(context.Background(), config.Defaults)
+	if len(cats) != 2 {
+		t.Fatalf("len(cats) = %d, want 2", len(cats))
+	}
+	for _, cat := range cats {
+		if cat.Models == nil {
+			t.Fatalf("catalog %q has nil Models slice", cat.ID)
+		}
+	}
+	raw, err := json.Marshal(cats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"models":null`) {
+		t.Fatalf("serialized JSON must not contain \"models\":null: %s", raw)
+	}
+	if strings.Count(string(raw), `"models":[]`) != 2 {
+		t.Fatalf("expected two \"models\":[] entries in JSON: %s", raw)
 	}
 }

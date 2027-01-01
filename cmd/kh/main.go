@@ -271,7 +271,7 @@ func main() {
 	defer console.Close()
 	stdout, stderr := console.Stdout(), console.Stderr()
 	ui := terminal.NewRenderer(stdout, stderr)
-	eco.stopResults = eco.startResults(ctx, ui)
+	eco.stopResults = eco.startResults(ctx, terminalResultPresenter{ui})
 	defer eco.stopResults()
 	task := strings.Join(args, " ")
 	assignedTask := eco.self.ParentID != "" && task != ""

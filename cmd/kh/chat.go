@@ -257,7 +257,7 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 	runner := agent.Runner{Model: c.model, Tools: c.tools, Input: c.input.LinesChan(),
 		Held: c.input.Held, Notice: c.ui.Notice, BeforeMessage: beforeMessage,
 		Completed: func(ctx context.Context, active bool) (bool, error) {
-			if c.hooks == nil || !origin.Eligible() {
+			if c.hooks == nil {
 				return false, nil
 			}
 			if err := ctx.Err(); err != nil {
@@ -270,16 +270,16 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			if reply == "" {
 				return false, nil
 			}
-			if c.hooks.transcript != nil {
+			if origin.Eligible() && c.hooks.transcript != nil {
 				if err := c.hooks.transcript.AppendAssistant(session.New(), reply, time.Now()); err != nil {
 					return false, err
 				}
 			}
-			extra := c.hooks.run(ctx, "Stop", "", "", nil, active)
+			extra := c.hooks.run(ctx, "Stop", "", "", nil, !origin.Eligible() || active)
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
-			if active || extra == "" {
+			if !origin.Eligible() || active || extra == "" {
 				return false, nil
 			}
 			setter, ok := c.model.(provider.ContextSetter)
@@ -359,6 +359,28 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 	if s := c.model.Stats(); s.Attempts > 0 {
 		elapsed := time.Since(start)
 		c.ui.Statistics(turnStatistics(s, elapsed, c.learn != nil))
+		if c.archive != nil {
+			modelName, effort := "", ""
+			if c.model != nil {
+				modelName, effort = c.model.Use("", "")
+			}
+			_ = c.archive.AppendTurnStats(session.TurnStatsRecord{
+				Timestamp:     time.Now().UTC(),
+				Provider:      c.backend,
+				Model:         modelName,
+				Effort:        effort,
+				InTokens:      s.In,
+				CachedTokens:  s.Cached,
+				OutTokens:     s.Out,
+				ThinkTokens:   s.Think,
+				ContextTokens: s.Context,
+				WindowTokens:  s.Window,
+				TTFTMs:        s.TTFT.Milliseconds(),
+				ElapsedMs:     elapsed.Milliseconds(),
+				Attempts:      s.Attempts,
+				Completed:     s.Completed,
+			})
+		}
 		if c.onTurnStats != nil {
 			c.onTurnStats(s, elapsed)
 		}

@@ -185,6 +185,9 @@ func (r *Registry) Catalogs(ctx context.Context, cfg config.Config) []provider.P
 		go func(idx int, e entry) {
 			defer wg.Done()
 			models, err := e.mod.ListModels(ctx, e.cfg)
+			if models == nil {
+				models = []provider.ModelInfo{}
+			}
 			cat := provider.ProviderCatalog{
 				ID:          e.mod.ID,
 				DisplayName: e.mod.DisplayName,
