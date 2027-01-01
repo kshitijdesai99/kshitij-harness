@@ -10,6 +10,7 @@ import (
 	"kh/internal/provider"
 	"kh/internal/provider/antigravity"
 	"kh/internal/provider/codex"
+	"kh/internal/provider/openrouter"
 	"kh/internal/tools"
 )
 
@@ -112,6 +113,38 @@ func registerBuiltins(r *Registry) {
 		GenerateTitle: antigravity.GenerateTitle,
 		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
 			return DiscoverAgy(ctx, "")
+		},
+	})
+
+	r.Register(ProviderModule{
+		ID:          "openrouter",
+		DisplayName: "OpenRouter",
+		Accent:      "#6366f1",
+		AuthKind:    AuthAPIKey,
+		EnvVar:      openrouter.DefaultEnvVar,
+		Capabilities: Capabilities{
+			Models: true,
+		},
+		NewClient: func(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
+			return openrouter.New(c, c.ProviderSettings("openrouter"), ts, out), nil
+		},
+		ListModels: func(ctx context.Context, cfg config.ProviderConfig) ([]provider.ModelInfo, error) {
+			return openrouter.ListModels(ctx, cfg)
+		},
+		Login: openrouter.Login,
+		AuthStatus: func(_ context.Context, cfg config.ProviderConfig) AuthStatus {
+			configured, source := openrouter.AuthStatus(cfg)
+			if configured {
+				return AuthStatus{
+					Configured: true,
+					Source:     source,
+					Detail:     "API key configured",
+				}
+			}
+			return AuthStatus{
+				Configured: false,
+				Detail:     "Set OPENROUTER_API_KEY or run kh login openrouter",
+			}
 		},
 	})
 
