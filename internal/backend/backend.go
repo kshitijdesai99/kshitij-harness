@@ -3,100 +3,57 @@ package backend
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"strings"
-	"sync"
 
 	"kh/internal/config"
 	"kh/internal/provider"
-	"kh/internal/provider/antigravity"
-	"kh/internal/provider/codex"
 	"kh/internal/tools"
 )
 
+var defaultRegistry = NewRegistry()
+
+// Register adds or replaces a provider module on the default registry.
+func Register(m ProviderModule) {
+	defaultRegistry.Register(m)
+}
+
+// Get looks up a registered provider module by canonical ID or alias.
+func Get(name string) (ProviderModule, bool) {
+	return defaultRegistry.Get(name)
+}
+
+// List returns all registered provider modules in registration order.
+func List() []ProviderModule {
+	return defaultRegistry.List()
+}
+
 // Normalize resolves user-friendly provider aliases to canonical backend IDs.
 func Normalize(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "openai", "codex":
-		return "codex"
-	case "antigravity", "agy":
-		return "antigravity"
-	default:
-		return strings.ToLower(strings.TrimSpace(name))
-	}
+	return defaultRegistry.Normalize(name)
 }
 
 // New is the only backend-selection point. New models within a backend use
 // Config.Model; a different API needs a new adapter, not changes to the loop.
 func New(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
-	// In ecosystem sessions, self/parent identity is delivered via transient
-	// runtime context so every root and worker shares one static prompt cache key.
-	if parent := os.Getenv("KH_PARENT"); parent != "" && os.Getenv("KH_ECOSYSTEM_ID") == "" {
-		for _, tool := range ts {
-			if tool.Name == "agents" {
-				c.System += "\nYour address is " + os.Getenv("KH_AGENT") + "; parent: " + parent + ". Use the native agents tool to coordinate directly with peers and send results to your parent."
-				break
-			}
-		}
-	}
-	switch Normalize(c.Provider) {
-	case "codex":
-		return codex.New(c, ts, out), nil
-	case "antigravity":
-		return antigravity.New(c, out), nil
-	default:
-		return nil, fmt.Errorf("unsupported provider %q", c.Provider)
-	}
+	return defaultRegistry.New(c, ts, out)
 }
 
+// Login runs interactive authentication for the named provider.
 func Login(ctx context.Context, name string) error {
-	switch Normalize(name) {
-	case "codex":
-		return codex.Login(ctx)
-	case "antigravity":
-		return antigravity.Login(ctx)
-	default:
-		return fmt.Errorf("unsupported provider %q", name)
-	}
+	return defaultRegistry.Login(ctx, name)
 }
 
-// Catalogs concurrently loads live model catalogs for OpenAI (Codex) and Antigravity.
+// Catalogs concurrently loads live model catalogs using default provider settings.
 func Catalogs(ctx context.Context) []provider.ProviderCatalog {
-	out := make([]provider.ProviderCatalog, 2)
-	var wg sync.WaitGroup
-	wg.Add(2)
+	return CatalogsWithConfig(ctx, config.Defaults)
+}
 
-	go func() {
-		defer wg.Done()
-		models, err := codex.ListModels(ctx)
-		cat := provider.ProviderCatalog{
-			ID:          "codex",
-			DisplayName: "OpenAI",
-			Available:   err == nil && len(models) > 0,
-			Models:      models,
-		}
-		if err != nil {
-			cat.Error = err.Error()
-		}
-		out[0] = cat
-	}()
+// CatalogsWithConfig concurrently loads live model catalogs for enabled providers.
+func CatalogsWithConfig(ctx context.Context, cfg config.Config) []provider.ProviderCatalog {
+	return defaultRegistry.Catalogs(ctx, cfg)
+}
 
-	go func() {
-		defer wg.Done()
-		models, err := antigravity.ListModels(ctx)
-		cat := provider.ProviderCatalog{
-			ID:          "antigravity",
-			DisplayName: "Antigravity",
-			Available:   err == nil && len(models) > 0,
-			Models:      models,
-		}
-		if err != nil {
-			cat.Error = err.Error()
-		}
-		out[1] = cat
-	}()
-
-	wg.Wait()
-	return out
+// GenerateTitle delegates title generation to the active provider when supported,
+// falling back to the first enabled registered provider supporting TitleGeneration.
+func GenerateTitle(ctx context.Context, cfg config.Config, firstUserText string) (string, error) {
+	return defaultRegistry.GenerateTitle(ctx, cfg, firstUserText)
 }

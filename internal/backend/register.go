@@ -1,0 +1,111 @@
+package backend
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"kh/internal/config"
+	"kh/internal/provider"
+	"kh/internal/provider/antigravity"
+	"kh/internal/provider/codex"
+	"kh/internal/tools"
+)
+
+func init() {
+	registerBuiltins(defaultRegistry)
+}
+
+func registerBuiltins(r *Registry) {
+	r.Register(ProviderModule{
+		ID:           "openai",
+		Aliases:      []string{"codex"},
+		DisplayName:  "OpenAI",
+		Accent:       "#10a37f",
+		AuthKind:     AuthOAuth,
+		DefaultModel: "gpt-6-luna",
+		Capabilities: Capabilities{
+			Models:       true,
+			Effort:       true,
+			WebSearch:    true,
+			EffortLevels: []string{"low", "medium", "high"},
+			ImportFacets: []Facet{FacetSkills, FacetHooks, FacetRules, FacetMCP},
+		},
+		NewClient: func(c config.Config, ts []tools.Tool, out provider.Output) (provider.Provider, error) {
+			return codex.New(c, ts, out), nil
+		},
+		ListModels: func(ctx context.Context, _ config.ProviderConfig) ([]provider.ModelInfo, error) {
+			return codex.ListModels(ctx)
+		},
+		Login: codex.Login,
+		AuthStatus: func(_ context.Context, _ config.ProviderConfig) AuthStatus {
+			path := filepath.Join(config.Dir(), "codex.json")
+			info, err := os.Stat(path)
+			if err == nil && !info.IsDir() && info.Size() > 0 {
+				return AuthStatus{
+					Configured: true,
+					Source:     path,
+					Detail:     "OAuth credentials configured",
+				}
+			}
+			return AuthStatus{
+				Configured: false,
+				Detail:     "Run kh login openai",
+			}
+		},
+	})
+
+	r.Register(ProviderModule{
+		ID:           "agy",
+		Aliases:      []string{"antigravity"},
+		DisplayName:  "Antigravity",
+		Accent:       "#4285f4",
+		AuthKind:     AuthCLI,
+		DefaultModel: "gemini-4-neon-high",
+		Capabilities: Capabilities{
+			Models:          true,
+			Effort:          true,
+			TitleGeneration: true,
+			EffortLevels:    []string{"none", "low", "medium", "high", "xhigh", "max"},
+			ImportFacets:    []Facet{FacetSkills, FacetPlugins, FacetHooks, FacetRules, FacetMCP},
+		},
+		NewClient: func(c config.Config, _ []tools.Tool, out provider.Output) (provider.Provider, error) {
+			return antigravity.New(c, out), nil
+		},
+		ListModels: func(ctx context.Context, _ config.ProviderConfig) ([]provider.ModelInfo, error) {
+			return antigravity.ListModels(ctx)
+		},
+		Login: antigravity.Login,
+		AuthStatus: func(_ context.Context, _ config.ProviderConfig) AuthStatus {
+			if path, err := exec.LookPath("agy"); err == nil {
+				return AuthStatus{
+					Configured: true,
+					Source:     path,
+					Detail:     "Antigravity CLI available",
+				}
+			}
+			if home, err := os.UserHomeDir(); err == nil {
+				candidate := filepath.Join(home, ".local", "bin", "agy")
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+					return AuthStatus{
+						Configured: true,
+						Source:     candidate,
+						Detail:     "Antigravity CLI available",
+					}
+				}
+			}
+			return AuthStatus{
+				Configured: false,
+				Detail:     "Install agy CLI and run kh login agy",
+			}
+		},
+		NormalizeModelEffort: func(model, effort string) (string, string) {
+			if _, embedded := antigravity.SplitEffortSuffix(model); embedded != "" {
+				return model, embedded
+			}
+			return model, effort
+		},
+		GenerateTitle: antigravity.GenerateTitle,
+	})
+}
