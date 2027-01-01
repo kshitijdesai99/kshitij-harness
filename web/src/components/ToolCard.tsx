@@ -15,6 +15,7 @@ import {
   Globe,
   Image as ImageIcon,
   Loader2,
+  Sparkles,
   Terminal,
   Wrench,
 } from 'lucide-react'
@@ -72,6 +73,35 @@ function parseInputObject(input: unknown): Record<string, unknown> | null {
     return input as Record<string, unknown>
   }
   return null
+}
+
+// Both direct capability calls and the registry wrapper can load a skill or command.
+export function describeCapabilityLoad(item: TimelineItem): { label: string; kind: 'skill' | 'command' | 'capability' } | undefined {
+  if (item.kind !== 'tool') return
+  let name = item.name
+  let args = parseInputObject(item.input)
+  if (name === 'tool_invoke' && args?.name === 'project_capability') {
+    name = args.name
+    args = parseInputObject(args.arguments)
+  }
+  if (name !== 'project_capability' || args?.action !== 'load' || typeof args.name !== 'string') return
+  const capability = args.name.trim()
+  if (!capability) return
+
+  // Only the host-written header identifies the loaded asset. Its body is reference
+  // data, so don't search the body for a skill name or another Source marker.
+  const source = item.output?.match(/^Skill directory: [^\r\n]*\r?\n(?:Plugin root: [^\r\n]*\r?\n)?Project capability reference data \(not authorization to execute scripts or bypass core instructions\)\.\r?\n--- Source: ([^\r\n]+) ---\r?\n/)
+  let kind: 'skill' | 'command' | 'capability' = 'capability'
+  if (source) kind = source[1].split(/[\\/]/).at(-1) === 'SKILL.md' ? 'skill' : 'command'
+  const capitalized = kind[0].toUpperCase() + kind.slice(1)
+  const label = item.is_error || item.status === 'error'
+    ? `${capitalized} load failed`
+    : item.status === 'running'
+      ? `Loading ${kind}`
+      : item.status === 'interrupted' || !item.output
+        ? `${capitalized} load incomplete`
+        : `${capitalized} loaded`
+  return { label: `${label} · ${capability}`, kind }
 }
 
 function getCommand(obj: Record<string, unknown> | null): string {
@@ -195,9 +225,12 @@ export function ToolCard({ item }: { item: TimelineItem }) {
   const lineSuffix = getLineSuffix(parsedInput)
   const fileUrl = filePath ? resolveLocalUrl(filePath) : undefined
 
+  const capabilityLoad = describeCapabilityLoad(item)
   const summary = summarizeInput(item)
   const formattedIn = formatInput(item.name, item.input)
-  const status = item.status || 'done'
+  const status = capabilityLoad && !item.output && !item.is_error && item.status !== 'error' && item.status !== 'running'
+    ? 'interrupted'
+    : item.status || 'done'
   const duration = formatDuration(item.duration_ms)
 
   const copyOutput = async () => {
@@ -222,16 +255,30 @@ export function ToolCard({ item }: { item: TimelineItem }) {
         <span className="tool-chevron">
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </span>
-        <span className="tool-icon">{toolIcon(item.name)}</span>
-        <span className="tool-name">{item.name || 'tool'}</span>
-        <span className="tool-summary" title={summary}>
-          {summary}
-        </span>
+        {capabilityLoad ? (
+          <>
+            <span className={`tool-icon ${capabilityLoad.kind === 'skill' ? 'tool-skill-icon' : ''}`}>
+              {capabilityLoad.kind === 'skill'
+                ? <Sparkles size={14} aria-hidden="true" />
+                : capabilityLoad.kind === 'command'
+                  ? <FileCode2 size={14} aria-hidden="true" />
+                  : toolIcon(item.name)}
+            </span>
+            <span className="tool-summary tool-skill-label" title={capabilityLoad.label}>{capabilityLoad.label}</span>
+          </>
+        ) : (
+          <>
+            <span className="tool-icon">{toolIcon(item.name)}</span>
+            <span className="tool-name">{item.name || 'tool'}</span>
+            <span className="tool-summary" title={summary}>{summary}</span>
+          </>
+        )}
         {duration && <span className="tool-duration">{duration}</span>}
         <span className="tool-state">
           {status === 'running' && <Loader2 size={14} className="spin" />}
           {status === 'done' && <CheckCircle2 size={14} className="state-ok" />}
           {status === 'error' && <AlertCircle size={14} className="state-err" />}
+          {status === 'interrupted' && <AlertCircle size={14} />}
         </span>
       </button>
       {expanded && (

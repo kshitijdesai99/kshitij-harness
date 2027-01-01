@@ -212,8 +212,16 @@ func (c *chat) turn(ctx context.Context, msg string) error {
 			}
 			setter.SetMemory(relevant)
 		}
+		// Prompt hooks run before expanding the submitted skill. Defer their
+		// action labels until the user message is shown so they belong to this turn.
+		var hookActions []string
+		defer func() {
+			for _, label := range hookActions {
+				c.ui.Action(label)
+			}
+		}()
 		if actualUser && c.hooks != nil {
-			if err := c.hooks.user(ctx, query); err != nil {
+			if err := c.hooks.user(ctx, query, func(label string) { hookActions = append(hookActions, label) }); err != nil {
 				return err
 			}
 			if c.hooks.pending != "" {

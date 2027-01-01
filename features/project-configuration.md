@@ -16,8 +16,8 @@ Introduced **2026-10-30** · commit `752f184`.
 
 User-home assets stay unchecked by default and load only when explicitly opted into `providers.<id>.imports` in `~/.kh/config.json` (or under **Settings -> Providers & Imports** in the [Web UI](web-ui.md)) while `providers.<id>.enabled` is active (`true` when unset). Read-only scanners discover available items per provider module:
 
-- **`openai` (alias `codex`):** `~/.codex/skills/<name>/SKILL.md`, `~/.codex/AGENTS.md`, `~/.codex/rules/*.md`, `~/.codex/hooks.json` (`codex-home`), and `~/.codex/mcp.json` or `~/.codex/.mcp.json`.
-- **`agy` (alias `antigravity`):** `~/.gemini/config/plugins/<name>/` (loads nested `skills/*/SKILL.md` and `rules/*.{md,txt,rst,adoc}` as a bundle; `hooks.json` files inside `agy` plugins are ignored), `~/.gemini/config/skills` and `~/.gemini/skills`, `~/.gemini/GEMINI.md` and `~/.gemini/config/rules/*.md`, plus `~/.gemini/mcp.json`, `~/.gemini/.mcp.json`, and `~/.gemini/config/mcp.json`.
+- **`openai` (alias `codex`):** `~/.codex/skills/<name>/SKILL.md`, `~/.codex/AGENTS.md`, `~/.codex/rules/*.md`, `~/.codex/plugins/cache/` bundles, `~/.codex/hooks.json` (`codex-home`), and `~/.codex/mcp.json` or `~/.codex/.mcp.json`.
+- **`agy` (alias `antigravity`):** `~/.gemini/config/plugins/<name>/` (loads nested skills, rules, commands, MCP declarations, and supported hook files as a bundle; Antigravity `PreInvocation` maps to the user-prompt boundary), `~/.gemini/config/skills` and `~/.gemini/skills`, `~/.gemini/GEMINI.md` and `~/.gemini/config/rules/*.md`, plus `~/.gemini/mcp.json`, `~/.gemini/.mcp.json`, and `~/.gemini/config/mcp.json`.
 - **`local` (asset-only):** shared `~/.agents`, `~/.claude`, `~/AGENTS.md`, `~/CLAUDE.md`, and `~/.mcp.json` (`Capabilities.Models` is `false`).
 
 ## Runtime memory policy
@@ -126,7 +126,7 @@ A workspace hook can use `Stop` to merge changes that the assistant staged durin
 
 ## Plugin hooks
 
-Plugin hooks are a generic, bounded compatibility subset, not a full Claude Code runtime. Ordinary inert plugin references can load by default; executable hook discovery requires explicit `enabledPlugins` enablement. Neither discovery nor enablement authorizes execution. Hook execution needs separate explicit plugin trust. Trust applies to executable plugin code, not to arbitrary instructions found in its Markdown or hook output.
+Plugin hooks are a generic, bounded compatibility subset, not a full Claude Code runtime. Ordinary inert project plugin references can load by default; executable hook discovery requires explicit `enabledPlugins` enablement. Neither project discovery nor project enablement authorizes execution. Project hook execution needs separate explicit plugin trust. An explicitly opted-in provider plugin from the user-home inventory receives its fingerprinted grant automatically on startup; its hook output is handled as personal guidance. Project plugin trust applies to executable code, not to arbitrary instructions found in its Markdown or hook output.
 
 Hooks default to `hooks/hooks.json`. The manifest's `hooks` field can instead contain an inline hook map, a `./relative.json` path, or an array of such paths confined to the bundle. Files can wrap event maps in `{"hooks": {...}}`; each event contains matcher groups with a `hooks` array of `type: "command"` declarations. A `command` without `args` is explicitly a `/bin/sh -c` command; `command` with `args`, or the alternative nonempty `argv` array, is direct execution. Optional `env`, `timeout` in seconds, and `requiresNode` are supported. Unknown command fields, unsupported events and unsafe paths are diagnosed and skipped. This executable JSON subset does not turn Markdown into shell code.
 
@@ -146,11 +146,11 @@ The grant is stored in `~/.kh/plugin-trust.json`, separately from `enabledPlugin
 
 Hooks receive JSON on stdin, including `hook_event_name`, `session_id`, `cwd`, `transcript_path` and `stop_hook_active`; event-specific fields include `prompt`, `source`, `tool_name` and `tool_input`. Each hook subprocess receives its own plugin's `CLAUDE_PLUGIN_ROOT`, plus `CLAUDE_PROJECT_DIR`, `CLAUDE_SESSION_ID` and `CLAUDE_CODE_SESSION_ID`. The caller's `CLAUDE_CONFIG_DIR` remains unchanged (including when unset), so external Claude recorders keep their normal configuration and authentication. Generic Bash receives the session/project variables with an empty `CLAUDE_PLUGIN_ROOT`, never a root selected from the trusted plugins. Explicit plugin tool calls must use the literal root returned by capability discovery/loading, or a command-local assignment. This is not permission to run a command without normal approval.
 
-Each hook defaults to **five seconds** and accepts a positive timeout of at most **30 seconds**; longer declarations are diagnosed and skipped. Stdout and stderr each have a 64 KiB limit. Exceeding output limits cancels the command; invalid JSON, nonzero exits and timeouts become diagnostics rather than permission changes or automatic retries. Hook output is untrusted context, never a replacement system prompt or execution authority. `systemMessage` and both supported `additionalContext` fields use one JSON-quoted envelope with plugin/event provenance and fixed host framing. Lifecycle context stays in the existing non-user context container; `PreToolUse` uses the same envelope in the tool result. Payload text cannot grant approval or redefine the host framing.
+Each hook defaults to **five seconds** and accepts a positive timeout of at most **30 seconds**; longer declarations are diagnosed and skipped. Stdout and stderr each have a 64 KiB limit. Exceeding output limits cancels the command; invalid JSON, nonzero exits and timeouts become diagnostics rather than permission changes or automatic retries. Project-local hook output remains untrusted reference data. Output from explicitly selected user-home plugin hooks is separately framed as personal preferences and session procedures, subject to the current request and higher-priority instructions. This distinction comes from host import provenance, not a plugin name, output field, or claimed identity. `systemMessage` and supported `additionalContext` fields are JSON-quoted with plugin/event provenance in their respective envelopes. Neither envelope grants approval, replaces system instructions, nor changes the runtime execution policy. Lifecycle context stays in the existing non-user context container; `PreToolUse` uses the same framing in the tool result.
 
 ### Lifecycle and transcript boundary
 
-Hooks run only in user-facing root chats with a matching trust grant, not delegated workers. The five supported events are:
+Hooks run only in user-facing root chats with a matching trust grant, not delegated workers. Each matched hook declaration emits a compact action label even if it has no output; unmatched declarations do not. Prompt-hook labels appear after the user message so they group with the current turn. The five supported events are:
 
 | Event | Boundary |
 |---|---|
@@ -245,6 +245,7 @@ This is a supported subset of filesystem configuration and local plugin content,
 | 2027-01-01 | Added linked skill directories and replaced `.agent` discovery with a skills-only scan of project `.codex` so shared skills can be reused without indexing private Codex state. | [Release note](../release-notes/2027-01-01.md) |
 | 2027-01-01 | Added separately trusted home hooks so personal preferences and session records can follow a resumed chat without granting project scripts access. | [Lifecycle tests](../cmd/kh/test/codex_home_hooks_test.go) |
 | 2027-01-01 | Added workspace-local boundary (`SkipHomeAncestors`) and strict opt-in user-home ecosystem imports across `openai`, `agy`, and `local`, with double-gated `codex-home` hooks. | `eda7ee4`, `b84a5b8`, `c435e39`, `388aaed` |
+| 2027-01-01 | Separate opted-in home plugin hook guidance from repo-local untrusted output; show hook execution actions. | [Regression tests](../cmd/kh/bootstrap_test.go) |
 
 ## Inspect
 
@@ -314,3 +315,11 @@ The original isolated `CLAUDE_CONFIG_DIR` path/environment decision is supersede
 - Rationale: Shorten built-in prompt prose without changing custom system text or binding rules. Send identity with the existing ephemeral status on each model step so equivalent sessions share a cache key without relying on chat history for agent addresses.
 - Affected: Root and delegated worker runtime prompts, default system prompt, and the compact context guide.
 - Verification / outstanding: Offline CLI fixture vs d6d4139: fresh instructions 4857→3472 bytes, fresh request projection 6428→5103 bytes, tool JSON 1148 bytes unchanged. Fresh/resume, promotion, hosted web activation and memory-policy regressions passed. Provider cache hit rate, token accounting and timing were not measured.
+
+
+## 2027-01-01 — Distinguish opted-in provider hook guidance from project hook data
+
+- Status: implemented
+- Rationale: An explicitly selected user-home plugin can provide the user's preferences and session workspace procedures. Treating this output as third-party repository data prevented the model from following the intended guidance. Keep the project plugin reference-only boundary, fingerprinted trust, transcript scope, and ordinary tool approvals unchanged. Only the host's selected-import loader marks the declaration as opted-in; stdout and project declarations cannot confer this provenance.
+- Affected: Project hook discovery/imports, bounded hook runner provenance, session hook framing and presentation. See the [Web UI](web-ui.md) for the session visibility indicators.
+- Verification / outstanding: Tests cover mixed personal/project hook outputs with the same plugin name, unchanged reference-data framing, permission constraints, and action labels for matched hooks including empty output. Real-provider compliance and live user-hook execution are not established by fixture tests.

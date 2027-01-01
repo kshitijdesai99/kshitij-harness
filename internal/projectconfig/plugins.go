@@ -401,6 +401,6 @@ func (l *loader) pluginMCP(data []byte, root, namespace, path string) {
 			server.Headers[key] = replace(value)
 		}
 		server.Dir = root
-		l.config.Servers[namespace+":"+name] = server
+		l.setServer(namespace+":"+name, server)
 	}
 }

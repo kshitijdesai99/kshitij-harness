@@ -42,6 +42,8 @@ func optionsDigest(opts LoadOptions) string {
 }
 
 func (l *loader) loadSelectedImports(selected []SelectedImport) {
+	l.selectedImport = true
+	defer func() { l.selectedImport = false }()
 	for _, item := range selected {
 		facet := strings.ToLower(strings.TrimSpace(item.Facet))
 		switch facet {
@@ -215,13 +217,15 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 		namespace = identity
 	}
 
+	setImportedName(&l.config.Imported.Plugins, namespace, true)
+
 	// Load plugin MCP servers (<bundleDir>/.mcp.json and <bundleDir>/mcp.json).
 	for _, mcpName := range []string{".mcp.json", "mcp.json"} {
 		l.pluginMCPFile(filepath.Join(resolved, mcpName), resolved, resolved, namespace)
 	}
 
 	// Load plugin hooks (<bundleDir>/hooks.json and <bundleDir>/hooks/hooks.json).
-	l.loadSelectedPluginHooks(resolved, identity)
+	l.loadSelectedPluginHooks(resolved, identity, true)
 }
 
 func (l *loader) loadSelectedMCP(item SelectedImport) {
@@ -257,7 +261,7 @@ func (l *loader) loadSelectedMCP(item SelectedImport) {
 			return
 		}
 		server.Dir = parent
-		l.config.Servers[targetName] = server
+		l.setServer(targetName, server)
 		return
 	}
 	var values map[string]json.RawMessage
@@ -302,7 +306,7 @@ func (l *loader) loadSelectedMCP(item SelectedImport) {
 		l.warn(resolved, "unsupported MCP server field "+targetName+"."+key)
 	}
 	server.Dir = parent
-	l.config.Servers[targetName] = server
+	l.setServer(targetName, server)
 }
 
 func (l *loader) loadSelectedHook(item SelectedImport) {
@@ -311,4 +315,24 @@ func (l *loader) loadSelectedHook(item SelectedImport) {
 		l.config.Hooks = append(l.config.Hooks, hooks...)
 		l.config.Warnings = append(l.config.Warnings, warnings...)
 	}
+}
+
+// setImportedName tracks only the winning declaration for an import name.
+func setImportedName(names *[]string, name string, imported bool) {
+	for i, existing := range *names {
+		if existing == name {
+			if !imported {
+				*names = append((*names)[:i], (*names)[i+1:]...)
+			}
+			return
+		}
+	}
+	if imported {
+		*names = append(*names, name)
+	}
+}
+
+func (l *loader) setServer(name string, server Server) {
+	l.config.Servers[name] = server
+	setImportedName(&l.config.Imported.MCP, name, l.selectedImport)
 }

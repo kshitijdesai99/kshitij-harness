@@ -4,12 +4,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileCode2,
   Globe,
   Loader2,
+  Sparkles,
   Terminal,
+  Workflow,
 } from 'lucide-react'
 import type { TimelineItem } from '../types'
-import { formatDuration, summarizeInput, ToolCard } from './ToolCard'
+import { formatDuration, describeCapabilityLoad, summarizeInput, ToolCard } from './ToolCard'
 
 function truncate(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -17,10 +20,15 @@ function truncate(text: string, max: number): string {
   return `${clean.slice(0, max - 1)}…`
 }
 
+function isHookAction(item: TimelineItem): boolean {
+  return item.kind === 'action' && Boolean(item.text?.startsWith('Hook · '))
+}
+
 function itemLabel(item: TimelineItem): string {
   if (item.kind === 'tool') {
-    return item.name || 'tool'
+    return describeCapabilityLoad(item)?.label || item.name || 'tool'
   }
+  if (isHookAction(item)) return 'Hook'
   const raw = (item.text || item.name || item.kind).trim()
   const colonIdx = raw.indexOf(':')
   if (colonIdx > 0 && colonIdx <= 28) {
@@ -42,10 +50,11 @@ function buildRunningSummary(items: TimelineItem[]): string {
   if (active.kind === 'tool') {
     const name = active.name || 'tool'
     const detail = summarizeInput(active)
-    head =
+    head = describeCapabilityLoad(active)?.label || (
       detail && detail !== name
         ? `Running ${name}: ${truncate(detail, 48)}`
         : `Running ${name}`
+    )
   } else {
     const txt = (active.text || active.name || 'step').trim()
     head = `Running ${truncate(txt, 52)}`
@@ -70,13 +79,14 @@ function buildDoneSummary(items: TimelineItem[]): string {
     if (only.kind === 'tool') {
       const name = only.name || 'tool'
       const detail = summarizeInput(only)
-      base =
+      base = describeCapabilityLoad(only)?.label || (
         detail && detail !== name
           ? `1 step · ${name}: ${truncate(detail, 48)}`
           : `1 step · ${name}`
+      )
     } else {
       const txt = (only.text || only.name || 'step').trim()
-      base = `1 step · ${truncate(txt, 56)}`
+      base = isHookAction(only) ? txt : `1 step · ${truncate(txt, 56)}`
     }
     return dur ? `${base} · ${dur}` : base
   }
@@ -110,6 +120,7 @@ type ExpandedEntry =
       type: 'folded'
       key: string
       kind: 'hosted_action' | 'action'
+      isHook: boolean
       text: string
       count: number
       duration_ms: number
@@ -138,6 +149,7 @@ function foldExpandedItems(items: TimelineItem[]): ExpandedEntry[] {
         type: 'folded',
         key: item.id,
         kind,
+        isHook: isHookAction(item),
         text,
         count: 1,
         duration_ms: itemDur,
@@ -160,6 +172,13 @@ export function ActivityGroup({ items }: { items: TimelineItem[] }) {
     [items],
   )
   const hasError = errorCount > 0
+  const hasIncomplete = items.some((item) =>
+    item.status === 'interrupted' ||
+    (!item.output && item.status !== 'running' && Boolean(describeCapabilityLoad(item))),
+  )
+  const single = items.length === 1 ? items[0] : undefined
+  const singleCapability = single && describeCapabilityLoad(single)
+  const singleHook = single && isHookAction(single)
   const expanded = userToggled !== null ? userToggled : hasError
 
   const summaryText = useMemo(
@@ -191,6 +210,14 @@ export function ActivityGroup({ items }: { items: TimelineItem[] }) {
             <Loader2 size={13} className="spin" />
           ) : hasError ? (
             <AlertCircle size={13} className="state-err" />
+          ) : hasIncomplete ? (
+            <AlertCircle size={13} />
+          ) : singleCapability?.kind === 'skill' ? (
+            <Sparkles size={13} aria-hidden="true" />
+          ) : singleCapability?.kind === 'command' ? (
+            <FileCode2 size={13} aria-hidden="true" />
+          ) : singleHook ? (
+            <Workflow size={13} aria-hidden="true" />
           ) : (
             <CheckCircle2 size={13} className="state-ok" />
           )}
@@ -220,11 +247,13 @@ export function ActivityGroup({ items }: { items: TimelineItem[] }) {
             return (
               <div
                 key={entry.key}
-                className={`activity-folded-row ${entry.kind === 'hosted_action' ? 'is-hosted' : 'is-action'} ${entry.is_error ? 'is-error' : ''}`}
+                className={`activity-folded-row ${entry.kind === 'hosted_action' ? 'is-hosted' : entry.isHook ? 'is-hook' : 'is-action'} ${entry.is_error ? 'is-error' : ''}`}
               >
                 <span className="activity-folded-icon">
                   {entry.kind === 'hosted_action' ? (
                     <Globe size={13} />
+                  ) : entry.isHook ? (
+                    <Workflow size={13} aria-hidden="true" />
                   ) : (
                     <Terminal size={13} />
                   )}

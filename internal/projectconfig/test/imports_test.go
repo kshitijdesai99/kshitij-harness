@@ -161,6 +161,9 @@ func TestOptInAgyPluginAntigravityHooks(t *testing.T) {
 	}
 	for _, h := range cfg1.Hooks {
 		events[h.Event]++
+		if !h.UserOptIn {
+			t.Fatalf("selected hook not marked UserOptIn: %+v", h)
+		}
 		if h.Protocol != "antigravity" {
 			t.Fatalf("expected Protocol=antigravity, got %q for %+v", h.Protocol, h)
 		}
@@ -184,7 +187,7 @@ func TestOptInAgyPluginAntigravityHooks(t *testing.T) {
 		t.Fatalf("expected deterministic TrustID %q, got %+v", trustID, cfg2.Hooks)
 	}
 	discovered, _ := projectconfig.DiscoverPluginBundleHooks(plugDir, "kshitij-workflow")
-	if len(discovered) != 4 || discovered[0].TrustID != trustID {
+	if len(discovered) != 4 || discovered[0].TrustID != trustID || discovered[0].UserOptIn {
 		t.Fatalf("expected DiscoverPluginBundleHooks TrustID %q, got %+v", trustID, discovered)
 	}
 }
@@ -600,5 +603,53 @@ args = ["--updated"]
 	}
 	if got := snap3.Config.Servers["node_repl"].Args; len(got) != 1 || got[0] != "--updated" {
 		t.Fatalf("updated Args = %+v, want [--updated]", got)
+	}
+}
+
+func TestActiveImportMetadataTracksLoadedItems(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	keep := write(t, home, "skills/keep/SKILL.md", "KEEP")
+	overridden := write(t, home, "skills/overridden/SKILL.md", "OVERRIDDEN")
+	write(t, repo, ".agents/skills/overridden/SKILL.md", "REPO_OVERRIDE")
+	rule := write(t, home, "rules/active.md", "ACTIVE_RULE")
+	scoped := write(t, home, "rules/scoped.md", "---\npaths: src/**\n---\nSCOPED")
+	plugin := filepath.Join(home, "plugin")
+	write(t, plugin, "plugin.json", `{"name":"example"}`)
+	write(t, plugin, "skills/nested/SKILL.md", "NESTED")
+	write(t, plugin, "rules/plugin.md", "PLUGIN_RULE")
+	write(t, plugin, ".mcp.json", `{"mcpServers":{"connector":{"command":"example"}}}`)
+	mcp := write(t, home, ".mcp.json", `{"mcpServers":{"overridden":{"command":"home"},"keep":{"command":"home"}}}`)
+	write(t, repo, ".mcp.json", `{"mcpServers":{"overridden":{"command":"repo"}}}`)
+
+	opts := projectconfig.LoadOptions{HomeDir: home, SkipHomeAncestors: true, Selected: []projectconfig.SelectedImport{
+		{ID: "keep", Path: keep, Facet: "skills"},
+		{ID: "overridden", Path: overridden, Facet: "skills"},
+		{ID: "missing", Path: filepath.Join(home, "missing", "SKILL.md"), Facet: "skills"},
+		{ID: "active", Path: rule, Facet: "rules"},
+		{ID: "scoped", Path: scoped, Facet: "rules"},
+		{ID: "example", BundleDir: plugin, Facet: "plugins"},
+		{ID: "overridden", Path: mcp, Facet: "mcp"},
+		{ID: "keep", Path: mcp, Facet: "mcp"},
+	}}
+	cache := projectconfig.NewFoundationCache()
+	first, err := cache.ResolveWithOptions(context.Background(), repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := first.Config.Imported
+	if strings.Join(got.Plugins, ",") != "example" ||
+		strings.Join(got.Skills, ",") != "keep,nested" ||
+		strings.Join(got.Rules, ",") != "active.md,plugin.md" ||
+		strings.Join(got.MCP, ",") != "example:connector,keep" {
+		t.Fatalf("unexpected active import metadata: %+v", got)
+	}
+	// Mutating one returned snapshot must not alter future cached snapshots.
+	first.Config.Imported.Skills[0] = "mutated"
+	second, err := cache.ResolveWithOptions(context.Background(), repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Config.Imported.Skills[0] != "keep" {
+		t.Fatalf("import metadata leaked between snapshots: %+v", second.Config.Imported)
 	}
 }

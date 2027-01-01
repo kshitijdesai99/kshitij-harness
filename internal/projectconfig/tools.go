@@ -207,6 +207,7 @@ func (l *loader) command(key, path string) {
 	asset.Description = description
 	l.config.assets[path] = asset
 	l.config.Commands[key] = ""
+	setImportedName(&l.config.Imported.Skills, key, l.selectedImport && kind == "skill")
 	l.config.commandPaths[key] = path
 	l.config.CommandDirs[key] = filepath.Dir(path)
 	delete(l.config.commandRoots, key)
@@ -242,7 +243,9 @@ func (l *loader) rule(path string) {
 		l.asset(path, filepath.Dir(path), "rule")
 		return
 	}
-	l.block(path, string(data))
+	if l.block(path, string(data)) && l.selectedImport {
+		setImportedName(&l.config.Imported.Rules, filepath.Base(path), true)
+	}
 }
 
 // frontmatter handles small descriptive YAML fields, not executable settings.

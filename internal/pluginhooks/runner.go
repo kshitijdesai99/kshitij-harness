@@ -40,13 +40,14 @@ type Input struct {
 	Prompt         string          `json:"prompt,omitempty"`
 }
 
-// Context preserves the provenance of each untrusted hook output field.
+// Context preserves the provenance of each hook output field.
 // JSON encoding keeps payload text separate from the host's context framing.
 type Context struct {
-	Plugin string `json:"plugin"`
-	Event  string `json:"event"`
-	Kind   string `json:"kind"`
-	Text   string `json:"text"`
+	Plugin    string `json:"plugin"`
+	Event     string `json:"event"`
+	Kind      string `json:"kind"`
+	Text      string `json:"text"`
+	UserOptIn bool   `json:"-"` // Host-assigned import provenance, never read from hook stdout.
 }
 
 type Result struct {
@@ -58,6 +59,8 @@ type Runner struct {
 	ConfigDir      string
 	MaxOutput      int
 	DefaultTimeout time.Duration
+	// OnRun reports each matched declaration, including hooks returning no context.
+	OnRun func(projectconfig.Hook)
 }
 
 // Environment supplies session/project compatibility values. Hook subprocesses
@@ -123,6 +126,9 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 	outcomes := make([]hookOutcome, len(matched))
 	var wg sync.WaitGroup
 	for i, h := range matched {
+		if r.OnRun != nil {
+			r.OnRun(h)
+		}
 		i, h := i, h
 		wg.Add(1)
 		go func() {
@@ -152,16 +158,16 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 				return
 			}
 			if response.SystemMessage != "" {
-				outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", response.SystemMessage})
+				outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", response.SystemMessage, h.UserOptIn})
 			}
 			for _, s := range []string{response.AdditionalContext, response.HookSpecificOutput.AdditionalContext} {
 				if s != "" {
-					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "additionalContext", s})
+					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "additionalContext", s, h.UserOptIn})
 				}
 			}
 			for _, step := range response.InjectSteps {
 				if step.SystemMessage != nil && step.SystemMessage.SystemMessage != "" {
-					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", step.SystemMessage.SystemMessage})
+					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", step.SystemMessage.SystemMessage, h.UserOptIn})
 				}
 			}
 		}()

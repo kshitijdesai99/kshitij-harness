@@ -37,6 +37,7 @@ import {
   updateSettings,
 } from './api'
 import { ActivityGroup } from './components/ActivityGroup'
+import { ActiveImportsBar } from './components/ActiveImportsBar'
 import { ApprovalDock } from './components/ApprovalDock'
 import { Composer } from './components/Composer'
 import { MarkdownContent } from './components/MarkdownContent'
@@ -683,6 +684,7 @@ export function App() {
             />
 
             <main className="chat-main">
+          <ActiveImportsBar imports={state?.active_imports} />
 
           <div className="timeline-scroll" ref={scrollRef} onScroll={handleScroll}>
             <div className="timeline-container">

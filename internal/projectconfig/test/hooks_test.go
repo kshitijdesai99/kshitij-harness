@@ -27,7 +27,7 @@ func TestPluginHooksExplicitEnabledAndInert(t *testing.T) {
 	var node, shell *projectconfig.Hook
 	for i := range c.Hooks {
 		h := &c.Hooks[i]
-		if h.TrustID == "" || h.PluginRoot != dir || h.Plugin != "demo" {
+		if h.TrustID == "" || h.PluginRoot != dir || h.Plugin != "demo" || h.UserOptIn {
 			t.Fatalf("identity: %#v", h)
 		}
 		if h.Event == "UserPromptSubmit" {
@@ -65,6 +65,7 @@ func TestPluginHooksManifestSafetyAndUnsupported(t *testing.T) {
 		warning                    string
 	}{
 		{"inline", `{"name":"demo","hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command","argv":["true"]}]}]}}}`, "", "", 1, ""},
+		{"self-assert-opt-in", `{"name":"demo","hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"true","UserOptIn":true}]}]}}}`, "", "", 0, "unknown command field UserOptIn"},
 		{"node-shell", `{"name":"demo","hooks":{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node stop.js"}]}]}}}`, "", "", 1, ""},
 		{"custom", `{"name":"demo","hooks":"./extra/hooks.json"}`, "extra/hooks.json", `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"true","args":[]}]}]}}`, 1, ""},
 		{"traversal", `{"name":"demo","hooks":"./../outside.json"}`, "", "", 0, "unsafe plugin hooks path"},

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"kh/internal/config"
 )
 
 // Config contains merged declarations, with more specific files winning.
@@ -22,6 +24,9 @@ type Config struct {
 	Servers     map[string]Server
 	Hooks       []Hook // Inert declarations; callers must enforce explicit plugin trust.
 	Warnings    []string
+
+	// Imported records successfully discovered user-opted-in items, not configured wishes.
+	Imported config.ProviderImports
 
 	commandPaths map[string]string
 	commandRoots map[string]string
@@ -45,12 +50,13 @@ const maxFile = 512 * 1024
 const maxContext = 768 * 1024
 
 type loader struct {
-	home   string
-	config *Config
-	blocks []string
-	bytes  int
-	err    error
-	trace  *sourceTrace
+	home           string
+	config         *Config
+	blocks         []string
+	bytes          int
+	err            error
+	trace          *sourceTrace
+	selectedImport bool
 }
 
 // Load reads ancestors from filesystem root to cwd, with home configuration
@@ -272,7 +278,7 @@ func (l *loader) settings(path, base string) {
 			l.warn(path, "unsupported MCP server field "+name+"."+key)
 		}
 		server.Dir = base
-		l.config.Servers[name] = server
+		l.setServer(name, server)
 	}
 }
 

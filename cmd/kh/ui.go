@@ -566,6 +566,8 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 	homeDir, _ := os.UserHomeDir()
 	_ = autoTrustSelectedImports(ctx, cfg, homeDir)
 
+	// Hold startup actions until any saved history has been hydrated.
+	var startupHookActions []string
 	hooks, err := newPluginLifecycle(cfg, project, a.cwd, id, true, ws.Warning)
 	if err != nil {
 		closeMCP()
@@ -575,6 +577,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		return nil, err
 	}
 	if hooks != nil {
+		hooks.action = func(text string) { startupHookActions = append(startupHookActions, text) }
 		if resuming {
 			hooks.input.Source = "resume"
 		}
@@ -616,6 +619,12 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 			p.Use(cfg.Model, cfg.Effort)
 		}
 		ws.hydrateFromHistory(id, p)
+	}
+	if hooks != nil {
+		for _, text := range startupHookActions {
+			ws.Action(text)
+		}
+		hooks.action = ws.Action
 	}
 
 	archive, err := session.OpenArchive(id)
@@ -2214,8 +2223,52 @@ func (s *webChatSession) Snapshot() webui.StateSnapshot {
 		if s.chat.project != nil {
 			snap.ProjectCommands = s.chat.project.CommandNames()
 		}
+		snap.ActiveImports = sessionActiveImports(s.chat)
 	}
 	return snap
+}
+
+// sessionActiveImports uses the session's loaded foundation and successful
+// hook grants/connections, not the current configuration's requested selections.
+func sessionActiveImports(c *chat) *config.ProviderImports {
+	imports := &config.ProviderImports{}
+	if c.project != nil {
+		imports.Plugins = append(imports.Plugins, c.project.Imported.Plugins...)
+		imports.Skills = append(imports.Skills, c.project.Imported.Skills...)
+		imports.Rules = append(imports.Rules, c.project.Imported.Rules...)
+		for _, conn := range c.connectors {
+			if conn.Status != "connected" {
+				continue
+			}
+			for _, name := range c.project.Imported.MCP {
+				if conn.Name == name {
+					imports.MCP = append(imports.MCP, name)
+					break
+				}
+			}
+		}
+	}
+	if c.hooks != nil {
+		addHook := func(h projectconfig.Hook) {
+			event := h.Event
+			if h.DeclaredEvent != "" {
+				event = h.DeclaredEvent
+			}
+			imports.Hooks = append(imports.Hooks, h.Plugin+" ("+event+")")
+		}
+		for _, h := range c.hooks.trusted {
+			if h.UserOptIn {
+				addHook(h)
+			}
+		}
+		for _, h := range c.hooks.codex {
+			addHook(h)
+		}
+	}
+	if len(imports.Plugins)+len(imports.Skills)+len(imports.Rules)+len(imports.Hooks)+len(imports.MCP) == 0 {
+		return nil
+	}
+	return imports
 }
 
 func (s *webChatSession) Submit(req webui.SendMessageRequest) error {

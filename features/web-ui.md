@@ -13,6 +13,7 @@ The browser opens at `http://127.0.0.1:4820` by default. If the port is busy, kh
 - **Providers.** Switch between registered model providers (`openai`, `agy`, and `openrouter`) between turns. The new provider receives recent messages and selected tool output from the same session. A metadata-driven `ModelPicker` uses provider capabilities from `GET /api/providers` and live catalogs from `/api/models`, showing effort controls (`capabilities.effort_levels`) only for providers that support reasoning effort.
 - **Sessions.** Search, fork, compact or delete chats in the sidebar. Worker sessions appear under their parent. Deleting the parent also removes its child sessions. kh uses `gemini-helium-low` for automatic titles when available.
 - **Workers.** Continue chatting while workers run. The manager receives a notification when a worker finishes. Open the nested session or the **Workers** drawer to review its work.
+- **Session imports and activity.** The top of the chat shows active opted-in user-home plugins and counts of available skills, hook definitions and MCP imports, plus a rules-active indicator. Hover over a count to see the imported names. Hook executions appear in the compact, expandable activity groups with their source and lifecycle event. A successful model-initiated skill load is labeled **Skill loaded · name**; commands are labeled **Command loaded**, and unknown capabilities, loading, failed or incomplete requests have corresponding neutral labels. User-invoked slash skills retain their badge on the user message.
 - **Files.** View workspace images inline and click to enlarge them. The `/api/file` endpoint restricts access as described [below](#security).
 - **Memory & Learning.** Search, add, forget or pin critical notes. You can also enable hybrid retrieval and background learning. The Memory icon indicates when kh used recall.
 - **Stats.** Monitor live telemetry refreshed over SSE: last turn and context fill, cumulative session and workspace analytics, recent turns, knowledge store and hybrid ONNX retrieval health, tool call leaderboard, worker capacity and phase timings, bootstrap prompt budget, provider catalogs, MCP connectors, and project configuration.
@@ -44,6 +45,7 @@ Vite builds the React frontend into `internal/webui/dist/`. Go embeds those asse
 | 2026-12-22 | Added embedded Web UI (`kh ui`), tmux-free headless workers, Antigravity + OpenAI live model catalogs, nested worker sessions, async `delegate` wakeup, dedicated Memory/Stats/Config pages, and inline workspace image serving. | `cc1bfbc` |
 | 2027-01-01 | Added backslash math delimiters and same-line double-dollar display equations. Incomplete blocks wait for their closing delimiter during streaming. | Working tree |
 | 2027-01-01 | Added `GET /api/providers`, `POST /api/providers/{id}/key`, capability-driven `ModelPicker`, **Providers & Imports** opt-in controls across `openai`, `agy`, and `local`, and **Learning Provider** (`memory_provider`) settings. | `1b3f2de`, `85ff2b4` |
+| 2027-01-01 | Added chat-level active session import indicators, compact hook execution steps, and skill-load labels in the activity timeline. | Working tree |
 
 ## Inspect
 
@@ -52,6 +54,7 @@ Vite builds the React frontend into `internal/webui/dist/`. Go embeds those asse
 - [Frontend source](../web/src/), [TeX parser](../web/src/components/remarkTex.ts) and [rendering tests](../web/test/markdown.test.mjs) (`npm test` from `web/`)
 - [Provider registry](../internal/backend/registry.go), [OpenRouter provider](../internal/provider/openrouter/), [Antigravity provider](../internal/provider/antigravity/) and [Codex catalog](../internal/provider/codex/catalog.go)
 - [Metadata-driven model picker](../web/src/components/ModelPicker.tsx), [settings page](../web/src/components/SettingsPage.tsx), [provider import helpers](../web/src/providerImports.ts), and [provider UI tests](../web/test/providers.test.mjs)
+- [Session import and activity rendering tests](../web/test/sessionIndicators.test.mjs) cover the active import pills, direct and registry-wrapped capability loads, failure/loading states, and hook folding.
 - [Server tests](../internal/webui/test/server_test.go), [provider endpoint tests](../cmd/kh/ui_providers_test.go), and [headless worker tests](../cmd/kh/test/headless_worker_test.go)
 
 [Feature index](README.md)

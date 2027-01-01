@@ -186,6 +186,7 @@ export interface StateSnapshot {
   running: boolean
   activity?: string
   project_commands?: string[]
+  active_imports?: ProviderImports
   timeline: TimelineItem[]
   pending_approvals: ApprovalPrompt[]
   last_stats?: TurnStats

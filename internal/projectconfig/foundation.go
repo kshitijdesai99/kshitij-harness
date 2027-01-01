@@ -157,6 +157,10 @@ func cloneConfig(c *Config) *Config {
 	out.Commands = cloneMap(c.Commands)
 	out.CommandDirs = cloneMap(c.CommandDirs)
 	out.Warnings = append([]string(nil), c.Warnings...)
+	out.Imported.Plugins = append([]string(nil), c.Imported.Plugins...)
+	out.Imported.Skills = append([]string(nil), c.Imported.Skills...)
+	out.Imported.Rules = append([]string(nil), c.Imported.Rules...)
+	out.Imported.MCP = append([]string(nil), c.Imported.MCP...)
 	out.Hooks = append([]Hook(nil), c.Hooks...)
 	for i := range out.Hooks {
 		out.Hooks[i].Args = append([]string(nil), c.Hooks[i].Args...)

@@ -86,7 +86,7 @@ func pluginTools(h *pluginLifecycle, ts []tools.Tool, approval tools.Approver, p
 				})
 				result, err := decorated.Run(ctx, input)
 				if len(extra) > 0 {
-					result += "\n\nPlugin PreToolUse context (reference data):\n" + strings.Join(extra, "\n\n")
+					result += "\n\nPlugin PreToolUse context:\n" + strings.Join(extra, "\n\n")
 				}
 				return result, err
 			}

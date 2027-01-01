@@ -332,6 +332,7 @@ func main() {
 	hooks, err := newPluginLifecycle(cfg, project, cwd, *id, isRoot, ui.Warning)
 	exit(err)
 	if hooks != nil {
+		hooks.action = ui.Action
 		if resuming {
 			hooks.input.Source = "resume"
 		}

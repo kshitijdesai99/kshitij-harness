@@ -91,28 +91,29 @@ type SessionSummary struct {
 
 // StateSnapshot hydrates the web client on initial load or reconnect.
 type StateSnapshot struct {
-	BuildID              string               `json:"build_id,omitempty"`
-	SessionID            string               `json:"session_id"`
-	SessionTitle         string               `json:"session_title,omitempty"`
-	Cwd                  string               `json:"cwd"`
-	Repo                 string               `json:"repo"`
-	GitBranch            string               `json:"git_branch,omitempty"`
-	Provider             string               `json:"provider"`
-	ProviderCapabilities backend.Capabilities `json:"provider_capabilities"`
-	Model                string               `json:"model"`
-	Effort               string               `json:"effort"`
-	Auto                 bool                 `json:"auto"`
-	MemoryHybrid         bool                 `json:"memory_hybrid"`
-	LastMemoryUsed       bool                 `json:"last_memory_used"`
-	LastMemoryBytes      int                  `json:"last_memory_bytes,omitempty"`
-	LastMemorySummary    string               `json:"last_memory_summary,omitempty"`
-	Running              bool                 `json:"running"`
-	Activity             string               `json:"activity,omitempty"`
-	ProjectCommands      []string             `json:"project_commands,omitempty"`
-	Timeline             []TimelineItem       `json:"timeline"`
-	PendingApprovals     []ApprovalPrompt     `json:"pending_approvals"`
-	LastStats            *TurnStats           `json:"last_stats,omitempty"`
-	Workers              []WorkerInfo         `json:"workers"`
+	BuildID              string                  `json:"build_id,omitempty"`
+	SessionID            string                  `json:"session_id"`
+	SessionTitle         string                  `json:"session_title,omitempty"`
+	Cwd                  string                  `json:"cwd"`
+	Repo                 string                  `json:"repo"`
+	GitBranch            string                  `json:"git_branch,omitempty"`
+	Provider             string                  `json:"provider"`
+	ProviderCapabilities backend.Capabilities    `json:"provider_capabilities"`
+	Model                string                  `json:"model"`
+	Effort               string                  `json:"effort"`
+	Auto                 bool                    `json:"auto"`
+	MemoryHybrid         bool                    `json:"memory_hybrid"`
+	LastMemoryUsed       bool                    `json:"last_memory_used"`
+	LastMemoryBytes      int                     `json:"last_memory_bytes,omitempty"`
+	LastMemorySummary    string                  `json:"last_memory_summary,omitempty"`
+	Running              bool                    `json:"running"`
+	Activity             string                  `json:"activity,omitempty"`
+	ProjectCommands      []string                `json:"project_commands,omitempty"`
+	ActiveImports        *config.ProviderImports `json:"active_imports,omitempty"`
+	Timeline             []TimelineItem          `json:"timeline"`
+	PendingApprovals     []ApprovalPrompt        `json:"pending_approvals"`
+	LastStats            *TurnStats              `json:"last_stats,omitempty"`
+	Workers              []WorkerInfo            `json:"workers"`
 }
 
 // Event is pushed to connected browsers over Server-Sent Events.

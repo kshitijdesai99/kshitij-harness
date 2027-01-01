@@ -1483,6 +1483,36 @@ select option {
   gap: 12px;
 }
 
+.active-imports-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  max-width: 896px;
+  margin: 0 auto;
+  padding: 8px 18px 0;
+}
+
+.active-import-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.active-import-pill svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
 /* Welcome Card */
 .welcome-card {
   margin: 24px 0 8px;
@@ -1950,6 +1980,14 @@ select option {
   font-size: 12px;
 }
 
+.tool-skill-icon {
+  color: var(--accent);
+}
+
+.tool-skill-label {
+  color: var(--text);
+}
+
 .tool-duration {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -2139,7 +2177,8 @@ select option {
   color: var(--text-secondary);
 }
 
-.activity-folded-row.is-hosted .activity-folded-icon {
+.activity-folded-row.is-hosted .activity-folded-icon,
+.activity-folded-row.is-hook .activity-folded-icon {
   color: var(--accent);
 }
 

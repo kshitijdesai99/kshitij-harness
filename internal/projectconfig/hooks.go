@@ -31,6 +31,10 @@ type Hook struct {
 	Protocol     string `json:",omitempty"`
 	ScriptPath   string `json:",omitempty"`
 	ScriptDigest string `json:",omitempty"`
+	// UserOptIn is assigned by the selected-import loader, never by hook JSON.
+	UserOptIn bool `json:"-"`
+	// DeclaredEvent retains a compatibility event spelling for display only.
+	DeclaredEvent string `json:"-"`
 }
 
 const maxPluginHooks = 256
@@ -184,11 +188,11 @@ func DiscoverPluginBundleHooks(bundleDir, identity string) ([]Hook, []string) {
 		return nil, nil
 	}
 	l := &loader{config: &Config{}}
-	l.loadSelectedPluginHooks(resolved, identity)
+	l.loadSelectedPluginHooks(resolved, identity, false)
 	return l.config.Hooks, l.config.Warnings
 }
 
-func (l *loader) loadSelectedPluginHooks(root, identity string) {
+func (l *loader) loadSelectedPluginHooks(root, identity string, userOptIn bool) {
 	var hooks []Hook
 	rootHooksPath := filepath.Join(root, "hooks.json")
 	if _, err := l.lstat(rootHooksPath); err == nil {
@@ -220,6 +224,8 @@ func (l *loader) loadSelectedPluginHooks(root, identity string) {
 	id := digest(encoded)
 	for i := range hooks {
 		hooks[i].TrustID = id
+		// Preserve the opaque executable identity across inventory and imports.
+		hooks[i].UserOptIn = userOptIn
 	}
 	l.config.Hooks = append(l.config.Hooks, hooks...)
 }
@@ -272,6 +278,7 @@ func (l *loader) parseAntigravityPluginHooks(root, identity, source string, data
 					continue
 				}
 				hook.Event = event
+				hook.DeclaredEvent = rawEvent
 				hook.Plugin = identity
 				hook.PluginRoot = root
 				hook.Source = source

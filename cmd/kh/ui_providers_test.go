@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"kh/internal/backend"
 	"kh/internal/config"
+	"kh/internal/mcp"
 	"kh/internal/projectconfig"
 	"kh/internal/provider"
 	"kh/internal/tools"
@@ -441,5 +443,48 @@ func TestSaveConfigAutoTrustsOptedInPluginAndHook(t *testing.T) {
 	}
 	if got := itemByID(afterByID["agy"].Inventory.Plugins, "unselected-plug"); got.Trusted {
 		t.Fatalf("unselected-plug after SaveConfig Trusted = true, want false (%+v)", got)
+	}
+}
+
+func TestSessionActiveImportsUsesLoadedAndTrustedItems(t *testing.T) {
+	c := &chat{
+		project: &projectconfig.Config{
+			Imported: config.ProviderImports{
+				Plugins: []string{"workflow"},
+				Skills:  []string{"helper"},
+				Rules:   []string{"personal.md"},
+				MCP:     []string{"connected", "disconnected"},
+			},
+		},
+		connectors: []mcp.ConnectionResult{
+			{Name: "connected", Status: "connected"},
+			{Name: "disconnected", Status: "failed"},
+			{Name: "repo", Status: "connected"},
+		},
+		hooks: &pluginLifecycle{
+			trusted: []projectconfig.Hook{
+				{Plugin: "workflow", Event: "UserPromptSubmit", DeclaredEvent: "PreInvocation", UserOptIn: true},
+				{Plugin: "repo", Event: "Stop"},
+			},
+			codex: []projectconfig.Hook{{Plugin: "codex-home", Event: "Stop"}},
+		},
+	}
+	got := sessionActiveImports(c)
+	want := &config.ProviderImports{
+		Plugins: []string{"workflow"},
+		Skills:  []string{"helper"},
+		Rules:   []string{"personal.md"},
+		MCP:     []string{"connected"},
+		Hooks:   []string{"workflow (PreInvocation)", "codex-home (Stop)"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("active imports = %+v, want %+v", got, want)
+	}
+	got.Skills[0] = "mutated"
+	if c.project.Imported.Skills[0] != "helper" {
+		t.Fatal("snapshot mutated the session foundation")
+	}
+	if got := sessionActiveImports(&chat{}); got != nil {
+		t.Fatalf("empty session imports should be omitted, got %+v", got)
 	}
 }
