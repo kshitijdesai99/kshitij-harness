@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"kh/internal/backend"
 	"kh/internal/config"
+	"kh/internal/projectconfig"
 	"kh/internal/provider"
 	"kh/internal/tools"
 	"kh/internal/webui"
@@ -295,5 +297,149 @@ func TestWebAppListProvidersScansUserHomeNotCwd(t *testing.T) {
 	}
 	if got := byID["local"].Inventory.Skills; len(got) != 1 || got[0].ID != "ask" {
 		t.Fatalf("local skills = %+v, want [ask]", got)
+	}
+}
+
+func TestSaveConfigAutoTrustsOptedInPluginAndHook(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cwd := t.TempDir()
+
+	writeFile := func(base, rel, content string) {
+		t.Helper()
+		full := filepath.Join(base, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", filepath.Dir(full), err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", full, err)
+		}
+	}
+
+	writeFile(home, ".gemini/config/plugins/my-plug/plugin.json", `{"name":"my-plug","description":"test plugin"}`)
+	writeFile(home, ".gemini/config/plugins/my-plug/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo ok"}]}]}}`)
+	writeFile(home, ".gemini/config/plugins/unselected-plug/plugin.json", `{"name":"unselected-plug","description":"other plugin"}`)
+	writeFile(home, ".gemini/config/plugins/unselected-plug/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo skip"}]}]}}`)
+
+	writeFile(home, ".codex/hooks/personal.py", "print('{}')\n")
+	codexHooksJSON, err := json.Marshal(map[string]any{
+		"hooks": map[string]any{
+			"SessionStart": []any{
+				map[string]any{
+					"hooks": []any{
+						map[string]string{
+							"type":    "command",
+							"command": `/usr/bin/python3 -I "$HOME/.codex/hooks/personal.py"`,
+						},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal codex hooks: %v", err)
+	}
+	writeFile(home, ".codex/hooks.json", string(codexHooksJSON))
+
+	// Repo-local plugin in cwd must remain strictly gated by `kh plugins trust`.
+	writeFile(cwd, ".claude-plugin/plugin.json", `{"name":"repo-plug"}`)
+	writeFile(cwd, "hooks/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo repo"}]}]}}`)
+
+	app := &webApp{
+		cwd:     cwd,
+		baseCfg: config.Defaults,
+		broker:  webui.NewBroker(),
+	}
+	ctx := context.Background()
+
+	before, err := app.ListProviders(ctx)
+	if err != nil {
+		t.Fatalf("ListProviders(before): %v", err)
+	}
+	itemByID := func(items []backend.EcosystemItem, id string) backend.EcosystemItem {
+		for _, it := range items {
+			if it.ID == id {
+				return it
+			}
+		}
+		t.Fatalf("missing item %q in %+v", id, items)
+		return backend.EcosystemItem{}
+	}
+
+	beforeByID := make(map[string]webui.ProviderModuleView, len(before))
+	for _, v := range before {
+		beforeByID[v.ID] = v
+	}
+	myPlugBefore := itemByID(beforeByID["agy"].Inventory.Plugins, "my-plug")
+	unselectedBefore := itemByID(beforeByID["agy"].Inventory.Plugins, "unselected-plug")
+	codexHomeBefore := itemByID(beforeByID["openai"].Inventory.Hooks, "codex-home")
+	if myPlugBefore.TrustID == "" || myPlugBefore.Trusted {
+		t.Fatalf("my-plug before SaveConfig = %+v, want non-empty TrustID and Trusted=false", myPlugBefore)
+	}
+	if unselectedBefore.TrustID == "" || unselectedBefore.Trusted {
+		t.Fatalf("unselected-plug before SaveConfig = %+v, want non-empty TrustID and Trusted=false", unselectedBefore)
+	}
+	if codexHomeBefore.TrustID == "" || codexHomeBefore.Trusted {
+		t.Fatalf("codex-home before SaveConfig = %+v, want non-empty TrustID and Trusted=false", codexHomeBefore)
+	}
+
+	cfg := config.Defaults
+	cfg.Providers = map[string]config.ProviderConfig{
+		"agy": {
+			Imports: config.ProviderImports{
+				Plugins: []string{"my-plug"},
+			},
+		},
+		"openai": {
+			Imports: config.ProviderImports{
+				Hooks: []string{"codex-home"},
+			},
+		},
+	}
+	if _, err := app.SaveConfig(ctx, cfg); err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+
+	trustPath, err := projectconfig.HookTrustPath()
+	if err != nil {
+		t.Fatalf("HookTrustPath: %v", err)
+	}
+	grants, err := projectconfig.LoadHookTrust(trustPath)
+	if err != nil {
+		t.Fatalf("LoadHookTrust: %v", err)
+	}
+	if !grants[myPlugBefore.TrustID] {
+		t.Fatalf("expected my-plug TrustID %q to be trusted in %s", myPlugBefore.TrustID, trustPath)
+	}
+	if !grants[codexHomeBefore.TrustID] {
+		t.Fatalf("expected codex-home TrustID %q to be trusted in %s", codexHomeBefore.TrustID, trustPath)
+	}
+	if grants[unselectedBefore.TrustID] {
+		t.Fatalf("expected unselected-plug TrustID %q NOT to be auto-trusted", unselectedBefore.TrustID)
+	}
+	repoHooks, diags := projectconfig.DiscoverPluginBundleHooks(cwd, "repo-plug")
+	if len(diags) != 0 || len(repoHooks) == 0 || repoHooks[0].TrustID == "" {
+		t.Fatalf("DiscoverPluginBundleHooks(repo-plug) = %+v, diags=%v", repoHooks, diags)
+	}
+	if grants[repoHooks[0].TrustID] {
+		t.Fatalf("expected repo-local plugin TrustID %q NOT to be auto-trusted", repoHooks[0].TrustID)
+	}
+
+	after, err := app.ListProviders(ctx)
+	if err != nil {
+		t.Fatalf("ListProviders(after): %v", err)
+	}
+	afterByID := make(map[string]webui.ProviderModuleView, len(after))
+	for _, v := range after {
+		afterByID[v.ID] = v
+	}
+	if got := itemByID(afterByID["agy"].Inventory.Plugins, "my-plug"); !got.Trusted {
+		t.Fatalf("my-plug after SaveConfig Trusted = false, want true (%+v)", got)
+	}
+	if got := itemByID(afterByID["openai"].Inventory.Hooks, "codex-home"); !got.Trusted {
+		t.Fatalf("codex-home after SaveConfig Trusted = false, want true (%+v)", got)
+	}
+	if got := itemByID(afterByID["agy"].Inventory.Plugins, "unselected-plug"); got.Trusted {
+		t.Fatalf("unselected-plug after SaveConfig Trusted = true, want false (%+v)", got)
 	}
 }

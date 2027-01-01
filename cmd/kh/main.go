@@ -324,7 +324,12 @@ func main() {
 	defer closeMCP()
 	exit(err)
 	ts = append(ts, mcpTools...)
-	hooks, err := newPluginLifecycle(cfg, project, cwd, *id, eco.self.ParentID == "" && os.Getenv("KH_PARENT") == "", ui.Warning)
+	isRoot := eco.self.ParentID == "" && os.Getenv("KH_PARENT") == ""
+	if isRoot {
+		homeDir, _ := os.UserHomeDir()
+		_ = autoTrustSelectedImports(ctx, cfg, homeDir)
+	}
+	hooks, err := newPluginLifecycle(cfg, project, cwd, *id, isRoot, ui.Warning)
 	exit(err)
 	if hooks != nil {
 		if resuming {

@@ -245,11 +245,13 @@ func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionI
 		}
 	}()
 
+	homeDir, _ := os.UserHomeDir()
+	_ = autoTrustSelectedImports(ctx, cfg, homeDir)
+
 	foundation, err := resolveProjectFoundation(ctx, cfg, cwd)
 	if err != nil {
 		return nil, err
 	}
-	homeDir, _ := os.UserHomeDir()
 	foundationCache := map[string]projectconfig.FoundationSnapshot{
 		foundationCacheKey(cfg, cwd, homeDir): foundation,
 	}
@@ -560,6 +562,9 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		return nil, err
 	}
 	ts = append(ts, mcpTools...)
+
+	homeDir, _ := os.UserHomeDir()
+	_ = autoTrustSelectedImports(ctx, cfg, homeDir)
 
 	hooks, err := newPluginLifecycle(cfg, project, a.cwd, id, true, ws.Warning)
 	if err != nil {
@@ -924,6 +929,10 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 		cfg.Model, cfg.Effort = mod.NormalizeModelEffort(cfg.Model, cfg.Effort)
 	}
 	if err := config.Save(cfg); err != nil {
+		return webui.ConfigPayload{}, err
+	}
+	homeDir, _ := os.UserHomeDir()
+	if err := autoTrustSelectedImports(ctx, cfg, homeDir); err != nil {
 		return webui.ConfigPayload{}, err
 	}
 

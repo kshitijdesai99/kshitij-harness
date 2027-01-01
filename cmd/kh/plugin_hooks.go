@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"kh/internal/backend"
 	"kh/internal/config"
 	"kh/internal/pluginhooks"
 	"kh/internal/projectconfig"
@@ -53,6 +55,91 @@ func codexHooksOptedIn(cfg config.Config) bool {
 		}
 	}
 	return false
+}
+
+// autoTrustSelectedImports grants trust in ~/.kh/plugin-trust.json for
+// user-home plugins and hooks explicitly opted into via config.Config.Providers.
+// Repo-local plugins from cloned repositories are not discovered here and remain
+// strictly gated by `kh plugins trust`.
+func autoTrustSelectedImports(ctx context.Context, cfg config.Config, homeDir string) error {
+	if strings.TrimSpace(homeDir) == "" {
+		var err error
+		homeDir, err = os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+	}
+
+	var trustIDs []string
+	seenTrust := map[string]bool{}
+	collectTrustIDs := func(items []backend.EcosystemItem, wanted []string, fold bool) {
+		if len(wanted) == 0 || len(items) == 0 {
+			return
+		}
+		allow := make(map[string]bool, len(wanted))
+		for _, id := range wanted {
+			norm := strings.TrimSpace(id)
+			if norm == "" {
+				continue
+			}
+			if fold {
+				norm = strings.ToLower(norm)
+			}
+			allow[norm] = true
+		}
+		for _, item := range items {
+			if item.TrustID == "" {
+				continue
+			}
+			key := item.ID
+			if fold {
+				key = strings.ToLower(key)
+			}
+			if allow[key] && !seenTrust[item.TrustID] {
+				seenTrust[item.TrustID] = true
+				trustIDs = append(trustIDs, item.TrustID)
+			}
+		}
+	}
+
+	for _, mod := range backend.List() {
+		pcfg := cfg.ProviderSettings(mod.ID, mod.Aliases...)
+		if !pcfg.IsEnabled() {
+			continue
+		}
+		imp := pcfg.Imports
+		if len(imp.Plugins) == 0 && len(imp.Hooks) == 0 {
+			continue
+		}
+		inv, err := discoverProviderInventory(ctx, mod, homeDir)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		collectTrustIDs(inv.Plugins, imp.Plugins, false)
+		collectTrustIDs(inv.Hooks, imp.Hooks, true)
+	}
+	if len(trustIDs) == 0 {
+		return nil
+	}
+
+	trustPath := filepath.Join(homeDir, ".kh", "plugin-trust.json")
+	grants, err := projectconfig.LoadHookTrust(trustPath)
+	if err != nil {
+		return err
+	}
+	for _, trustID := range trustIDs {
+		if grants[trustID] {
+			continue
+		}
+		if err := projectconfig.SetHookTrust(trustPath, trustID, true); err != nil {
+			return err
+		}
+		grants[trustID] = true
+	}
+	return nil
 }
 
 func newPluginLifecycle(cfg config.Config, project *projectconfig.Config, cwd, id string, root bool, notice func(string)) (*pluginLifecycle, error) {

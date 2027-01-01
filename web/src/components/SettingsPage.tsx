@@ -217,9 +217,12 @@ export function SettingsPage({
       if (providersChanged) {
         setImportsSavedNotice(true)
       }
-      fetchProviders()
-        .then((list) => setProviderModules(list))
-        .catch(() => {})
+      try {
+        const refreshed = await fetchProviders()
+        setProviderModules(refreshed)
+      } catch {
+        // keep existing providers if refresh fails
+      }
       onSaved?.()
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err))
