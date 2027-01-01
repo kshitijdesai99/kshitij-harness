@@ -1,0 +1,253 @@
+package projectconfig
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// SelectedImport identifies one explicitly opted-in ecosystem item from a provider.
+type SelectedImport struct {
+	Provider  string
+	ID        string
+	Name      string
+	Path      string
+	Facet     string
+	BundleDir string
+}
+
+// LoadOptions configures workspace discovery and explicit user-home opt-in imports.
+type LoadOptions struct {
+	HomeDir           string
+	SkipHomeAncestors bool
+	Selected          []SelectedImport
+}
+
+// LoadWithOptions discovers project context with explicit home-ancestor and opt-in import controls.
+func LoadWithOptions(cwd string, opts LoadOptions) (*Config, error) {
+	return loadConfigWithOptions(cwd, opts, nil)
+}
+
+func optionsDigest(opts LoadOptions) string {
+	payload, _ := json.Marshal(struct {
+		SkipHomeAncestors bool             `json:"skip_home_ancestors"`
+		Selected          []SelectedImport `json:"selected"`
+	}{
+		SkipHomeAncestors: opts.SkipHomeAncestors,
+		Selected:          opts.Selected,
+	})
+	return digest(payload)
+}
+
+func (l *loader) loadSelectedImports(selected []SelectedImport) {
+	for _, item := range selected {
+		facet := strings.ToLower(strings.TrimSpace(item.Facet))
+		switch facet {
+		case "skills", "skill":
+			l.loadSelectedSkill(item)
+		case "rules", "rule":
+			l.loadSelectedRule(item)
+		case "plugins", "plugin":
+			l.loadSelectedPlugin(item)
+		case "mcp":
+			l.loadSelectedMCP(item)
+		case "hooks", "hook":
+			l.loadSelectedHook(item)
+		}
+	}
+}
+
+func (l *loader) loadSelectedSkill(item SelectedImport) {
+	if item.Path == "" {
+		return
+	}
+	skillPath := item.Path
+	if info, err := os.Stat(skillPath); err == nil && info.IsDir() {
+		skillPath = filepath.Join(skillPath, "SKILL.md")
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(skillPath))
+	if l.trace != nil {
+		l.trace.record(sourceKey{item.Path, "skill-target"}, filepath.Join(parent, filepath.Base(skillPath)))
+	}
+	if err != nil {
+		l.warn(item.Path, "unresolved selected skill path skipped")
+		return
+	}
+	resolved := filepath.Join(parent, filepath.Base(skillPath))
+	key := strings.TrimSpace(item.Name)
+	if key == "" {
+		key = strings.TrimSpace(item.ID)
+	}
+	if key == "" {
+		key = filepath.Base(parent)
+	}
+	l.command(key, resolved)
+}
+
+func (l *loader) loadSelectedRule(item SelectedImport) {
+	if item.Path == "" {
+		return
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(item.Path))
+	if err != nil {
+		l.warn(item.Path, "unresolved selected rule path skipped")
+		return
+	}
+	resolved := filepath.Join(parent, filepath.Base(item.Path))
+	l.rule(resolved)
+}
+
+func (l *loader) loadSelectedPlugin(item SelectedImport) {
+	bundleDir := strings.TrimSpace(item.BundleDir)
+	if bundleDir == "" && item.Path != "" {
+		if filepath.Base(item.Path) == "plugin.json" {
+			bundleDir = filepath.Dir(item.Path)
+		} else {
+			bundleDir = item.Path
+		}
+	}
+	if bundleDir == "" {
+		return
+	}
+	resolved, err := filepath.EvalSymlinks(bundleDir)
+	if l.trace != nil {
+		l.trace.record(sourceKey{bundleDir, "skill-target"}, resolved)
+	}
+	if err != nil {
+		l.warn(bundleDir, "unresolved selected plugin bundle skipped")
+		return
+	}
+	info, err := l.lstat(resolved)
+	if err != nil || !info.IsDir() {
+		l.warn(resolved, "selected plugin bundle is not a directory")
+		return
+	}
+
+	// Load plugin nested skills (<bundleDir>/skills/*/SKILL.md).
+	skillsDir := filepath.Join(resolved, "skills")
+	if entries, err := l.readDir(skillsDir); err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || sensitive(name) {
+				continue
+			}
+			entryPath := filepath.Join(skillsDir, name)
+			if entry.Type()&os.ModeSymlink != 0 {
+				target, err := filepath.EvalSymlinks(entryPath)
+				if l.trace != nil {
+					l.trace.record(sourceKey{entryPath, "skill-target"}, target)
+				}
+				if err != nil {
+					l.warn(entryPath, "unresolved plugin skill symlink skipped")
+					continue
+				}
+				if tInfo, err := l.lstat(target); err == nil && tInfo.IsDir() {
+					l.command(name, filepath.Join(target, "SKILL.md"))
+					if _, ok := l.config.Commands[name]; ok {
+						l.config.commandRoots[name] = resolved
+					}
+				}
+				continue
+			}
+			if entry.IsDir() {
+				l.command(name, filepath.Join(entryPath, "SKILL.md"))
+				if _, ok := l.config.Commands[name]; ok {
+					l.config.commandRoots[name] = resolved
+				}
+			}
+		}
+	}
+
+	// Load plugin nested rules (<bundleDir>/rules/*.{md,txt,rst,adoc}).
+	// Plugin hooks.json files are intentionally ignored in this phase.
+	rulesDir := filepath.Join(resolved, "rules")
+	if entries, err := l.readDir(rulesDir); err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || sensitive(name) || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(name))
+			if ext == ".md" || ext == ".txt" || ext == ".rst" || ext == ".adoc" {
+				l.rule(filepath.Join(rulesDir, name))
+			}
+		}
+	}
+}
+
+func (l *loader) loadSelectedMCP(item SelectedImport) {
+	if item.Path == "" {
+		return
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(item.Path))
+	if err != nil {
+		l.warn(item.Path, "unresolved selected MCP path skipped")
+		return
+	}
+	resolved := filepath.Join(parent, filepath.Base(item.Path))
+	targetName := strings.TrimSpace(item.ID)
+	if targetName == "" {
+		targetName = strings.TrimSpace(item.Name)
+	}
+	if targetName == "" {
+		l.settings(resolved, parent)
+		return
+	}
+	data, ok := l.read(resolved)
+	if !ok {
+		return
+	}
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(data, &values); err != nil {
+		l.warn(resolved, "invalid JSON: "+err.Error())
+		return
+	}
+	raw, ok := values["mcpServers"]
+	if !ok {
+		return
+	}
+	var servers map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &servers); err != nil {
+		l.warn(resolved, "invalid mcpServers object")
+		return
+	}
+	rawServer, ok := servers[targetName]
+	if !ok {
+		return
+	}
+	var server Server
+	if err := json.Unmarshal(rawServer, &server); err != nil {
+		l.warn(resolved, "invalid MCP server "+targetName)
+		return
+	}
+	if server.Command == "" && server.URL == "" {
+		l.warn(resolved, "MCP server "+targetName+" has neither command nor URL")
+		return
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(rawServer, &fields)
+	var unknown []string
+	for key := range fields {
+		switch key {
+		case "command", "args", "env", "url", "headers", "type":
+		default:
+			unknown = append(unknown, key)
+		}
+	}
+	sort.Strings(unknown)
+	for _, key := range unknown {
+		l.warn(resolved, "unsupported MCP server field "+targetName+"."+key)
+	}
+	server.Dir = parent
+	l.config.Servers[targetName] = server
+}
+
+func (l *loader) loadSelectedHook(item SelectedImport) {
+	if item.Provider == "openai" || item.ID == "codex-home" {
+		hooks, warnings := CodexHomeHooksIn(l.home)
+		l.config.Hooks = append(l.config.Hooks, hooks...)
+		l.config.Warnings = append(l.config.Warnings, warnings...)
+	}
+}

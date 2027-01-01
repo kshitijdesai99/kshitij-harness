@@ -65,6 +65,10 @@ func Load(cwd string) (*Config, error) {
 }
 
 func loadConfig(cwd string, trace *sourceTrace) (*Config, error) {
+	return loadConfigWithOptions(cwd, LoadOptions{}, trace)
+}
+
+func loadConfigWithOptions(cwd string, opts LoadOptions, trace *sourceTrace) (*Config, error) {
 	absolute, err := filepath.Abs(cwd)
 	if err != nil {
 		return nil, err
@@ -89,24 +93,43 @@ func loadConfig(cwd string, trace *sourceTrace) (*Config, error) {
 			break
 		}
 	}
-	var dirs []string
-	if home, e := os.UserHomeDir(); e == nil {
-		if home, e = filepath.EvalSymlinks(home); e == nil {
-			l.home = home
-			isAncestor := false
-			for _, ancestor := range ancestors {
-				if ancestor == home {
-					isAncestor = true
-					break
-				}
-			}
-			if !isAncestor {
-				dirs = append(dirs, home)
+	home := opts.HomeDir
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if home != "" {
+		if resolved, e := filepath.EvalSymlinks(home); e == nil {
+			l.home = resolved
+		}
+	}
+	homeIdx := -1
+	if l.home != "" {
+		for i, ancestor := range ancestors {
+			if ancestor == l.home {
+				homeIdx = i
+				break
 			}
 		}
 	}
-	for i := len(ancestors) - 1; i >= 0; i-- {
-		dirs = append(dirs, ancestors[i])
+	var dirs []string
+	if opts.SkipHomeAncestors {
+		start := len(ancestors) - 1
+		if homeIdx >= 0 {
+			start = homeIdx - 1
+		}
+		for i := start; i >= 0; i-- {
+			dirs = append(dirs, ancestors[i])
+		}
+	} else {
+		if l.home != "" && homeIdx < 0 {
+			dirs = append(dirs, l.home)
+		}
+		for i := len(ancestors) - 1; i >= 0; i-- {
+			dirs = append(dirs, ancestors[i])
+		}
+	}
+	if len(opts.Selected) > 0 {
+		l.loadSelectedImports(opts.Selected)
 	}
 	seen := map[string]bool{}
 	for _, dir := range dirs {

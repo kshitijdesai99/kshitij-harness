@@ -64,7 +64,17 @@ func Resolve(ctx context.Context, directory string) (FoundationSnapshot, error) 
 	return defaultFoundationCache.Resolve(ctx, directory)
 }
 
+// ResolveWithOptions resolves a cached project foundation snapshot with explicit
+// home-ancestor filtering and opt-in provider import selections.
+func ResolveWithOptions(ctx context.Context, directory string, opts LoadOptions) (FoundationSnapshot, error) {
+	return defaultFoundationCache.ResolveWithOptions(ctx, directory, opts)
+}
+
 func (c *FoundationCache) Resolve(ctx context.Context, directory string) (FoundationSnapshot, error) {
+	return c.ResolveWithOptions(ctx, directory, LoadOptions{})
+}
+
+func (c *FoundationCache) ResolveWithOptions(ctx context.Context, directory string, opts LoadOptions) (FoundationSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return FoundationSnapshot{}, err
 	}
@@ -77,9 +87,15 @@ func (c *FoundationCache) Resolve(ctx context.Context, directory string) (Founda
 		return FoundationSnapshot{}, fmt.Errorf("project config cwd: %w", err)
 	}
 	// HOME can change independently of the directory (including in tests).
-	home, _ := os.UserHomeDir()
+	home := opts.HomeDir
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
 	resolvedHome, _ := filepath.EvalSymlinks(home)
 	key := absolute + "\x00" + home + "\x00" + resolvedHome
+	if opts.SkipHomeAncestors || len(opts.Selected) > 0 || opts.HomeDir != "" {
+		key += "\x00" + optionsDigest(opts)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -98,7 +114,7 @@ func (c *FoundationCache) Resolve(ctx context.Context, directory string) (Founda
 			return FoundationSnapshot{}, err
 		}
 		trace := &sourceTrace{sources: make(map[sourceKey]string)}
-		config, err := loadConfig(absolute, trace)
+		config, err := loadConfigWithOptions(absolute, opts, trace)
 		if err != nil {
 			return FoundationSnapshot{}, err
 		}

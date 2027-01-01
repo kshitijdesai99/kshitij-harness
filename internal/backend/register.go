@@ -54,6 +54,9 @@ func registerBuiltins(r *Registry) {
 				Detail:     "Run kh login openai",
 			}
 		},
+		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
+			return DiscoverOpenAI(ctx, "")
+		},
 	})
 
 	r.Register(ProviderModule{
@@ -107,5 +110,28 @@ func registerBuiltins(r *Registry) {
 			return model, effort
 		},
 		GenerateTitle: antigravity.GenerateTitle,
+		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
+			return DiscoverAgy(ctx, "")
+		},
+	})
+
+	r.Register(ProviderModule{
+		ID:          "local",
+		DisplayName: "Local",
+		Accent:      "#6b7280",
+		AuthKind:    AuthNone,
+		Capabilities: Capabilities{
+			Models:       false,
+			ImportFacets: []Facet{FacetSkills, FacetRules, FacetMCP},
+		},
+		AuthStatus: func(_ context.Context, _ config.ProviderConfig) AuthStatus {
+			return AuthStatus{
+				Configured: true,
+				Detail:     "Local filesystem assets",
+			}
+		},
+		Discover: func(ctx context.Context, _ string) (EcosystemInventory, error) {
+			return DiscoverLocal(ctx, "")
+		},
 	})
 }

@@ -1,0 +1,143 @@
+package backend
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// DiscoverAgy scans user-home Antigravity/Gemini ecosystem assets under ~/.gemini.
+// Plugin hooks.json files are intentionally ignored in this phase; selecting a plugin
+// loads its nested skills and rules as a bundle.
+func DiscoverAgy(ctx context.Context, homeDir string) (EcosystemInventory, error) {
+	if err := ctx.Err(); err != nil {
+		return EcosystemInventory{}, err
+	}
+	home, err := resolveDiscoverHome(homeDir)
+	if err != nil || home == "" {
+		return EcosystemInventory{}, nil
+	}
+
+	geminiRoot := filepath.Join(home, ".gemini")
+	configRoot := filepath.Join(geminiRoot, "config")
+	var inv EcosystemInventory
+
+	// Plugins: ~/.gemini/config/plugins/<name>/
+	inv.Plugins = append(inv.Plugins, scanAgyPluginsDir(filepath.Join(configRoot, "plugins"))...)
+
+	// Standalone skills (separate from plugin skills): ~/.gemini/config/skills and ~/.gemini/skills.
+	seenSkills := map[string]bool{}
+	for _, dir := range []string{
+		filepath.Join(configRoot, "skills"),
+		filepath.Join(geminiRoot, "skills"),
+	} {
+		for _, item := range scanSkillsDir(dir) {
+			if seenSkills[item.ID] {
+				continue
+			}
+			seenSkills[item.ID] = true
+			inv.Skills = append(inv.Skills, item)
+		}
+	}
+
+	// Rules: ~/.gemini/GEMINI.md and ~/.gemini/config/rules/*.md.
+	if item, ok := scanRuleFile(filepath.Join(geminiRoot, "GEMINI.md")); ok {
+		inv.Rules = append(inv.Rules, item)
+	}
+	inv.Rules = append(inv.Rules, scanRulesDir(filepath.Join(configRoot, "rules"))...)
+
+	// MCP servers: ~/.gemini/mcp.json, ~/.gemini/.mcp.json, ~/.gemini/config/mcp.json.
+	seenMCP := map[string]bool{}
+	for _, path := range []string{
+		filepath.Join(geminiRoot, "mcp.json"),
+		filepath.Join(geminiRoot, ".mcp.json"),
+		filepath.Join(configRoot, "mcp.json"),
+	} {
+		for _, item := range scanMCPFile(path) {
+			if seenMCP[item.ID] {
+				continue
+			}
+			seenMCP[item.ID] = true
+			inv.MCP = append(inv.MCP, item)
+		}
+	}
+
+	// Hooks remain empty for agy in this phase.
+	sortInventory(&inv)
+	return inv, nil
+}
+
+func scanAgyPluginsDir(dir string) []EcosystemItem {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var items []EcosystemItem
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || isSensitiveName(name) {
+			continue
+		}
+		entryPath := filepath.Join(dir, name)
+		bundleDir := entryPath
+		if entry.Type()&os.ModeSymlink != 0 {
+			resolved, err := filepath.EvalSymlinks(entryPath)
+			if err != nil {
+				continue
+			}
+			info, err := os.Stat(resolved)
+			if err != nil || !info.IsDir() {
+				continue
+			}
+			bundleDir = resolved
+		} else if !entry.IsDir() {
+			continue
+		}
+
+		manifestPath := filepath.Join(bundleDir, "plugin.json")
+		displayName := name
+		description := ""
+		itemPath := bundleDir
+		hasManifest := false
+
+		if info, err := os.Lstat(manifestPath); err == nil && info.Mode().IsRegular() {
+			hasManifest = true
+			itemPath = manifestPath
+			if data, err := readBoundedFile(manifestPath, maxDiscoverRead); err == nil {
+				var meta struct {
+					Name        string `json:"name"`
+					Description string `json:"description"`
+				}
+				if json.Unmarshal(data, &meta) == nil {
+					if strings.TrimSpace(meta.Name) != "" {
+						displayName = strings.TrimSpace(meta.Name)
+					}
+					description = strings.TrimSpace(meta.Description)
+				}
+			}
+		}
+
+		if !hasManifest && !dirExists(filepath.Join(bundleDir, "skills")) && !dirExists(filepath.Join(bundleDir, "rules")) {
+			continue
+		}
+
+		items = append(items, EcosystemItem{
+			ID:          name,
+			Name:        displayName,
+			Facet:       FacetPlugins,
+			Path:        itemPath,
+			Description: description,
+			Meta: map[string]string{
+				"bundle_dir": bundleDir,
+			},
+		})
+	}
+	return items
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}

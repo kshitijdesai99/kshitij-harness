@@ -20,7 +20,16 @@ func CodexHomeHooks() ([]Hook, []string) {
 	if err != nil {
 		return nil, nil
 	}
-	home, err = filepath.EvalSymlinks(home)
+	return CodexHomeHooksIn(home)
+}
+
+// CodexHomeHooksIn discovers personal Codex home hooks under an explicit home
+// directory without mutating process environment variables.
+func CodexHomeHooksIn(home string) ([]Hook, []string) {
+	if home == "" {
+		return nil, nil
+	}
+	home, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		return nil, nil
 	}

@@ -1,0 +1,142 @@
+package test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"kh/internal/backend"
+)
+
+func writeFile(t *testing.T, root, rel, content string) string {
+	t.Helper()
+	path := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDiscoverOpenAI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeFile(t, home, ".codex/skills/my-skill/SKILL.md", "---\nname: my-skill\ndescription: OpenAI test skill\n---\nBody\n")
+	writeFile(t, home, ".codex/AGENTS.md", "# OpenAI global rules\n")
+	writeFile(t, home, ".codex/hooks/finish.sh", "#!/bin/sh\necho ok\n")
+	writeFile(t, home, ".codex/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/bin/sh \"$HOME/.codex/hooks/finish.sh\""}]}]}}`)
+
+	mod, ok := backend.Get("openai")
+	if !ok {
+		t.Fatal("expected openai module to be registered")
+	}
+	if mod.Discover == nil {
+		t.Fatal("expected openai module to wire Discover")
+	}
+
+	inv, err := mod.Discover(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Discover(openai) error: %v", err)
+	}
+
+	if len(inv.Skills) != 1 || inv.Skills[0].ID != "my-skill" || inv.Skills[0].Facet != backend.FacetSkills {
+		t.Fatalf("unexpected openai skills: %+v", inv.Skills)
+	}
+	if inv.Skills[0].Description != "OpenAI test skill" {
+		t.Fatalf("unexpected skill description: %q", inv.Skills[0].Description)
+	}
+
+	if len(inv.Rules) != 1 || inv.Rules[0].Name != "AGENTS.md" || inv.Rules[0].Facet != backend.FacetRules {
+		t.Fatalf("unexpected openai rules: %+v", inv.Rules)
+	}
+
+	if len(inv.Hooks) != 1 || inv.Hooks[0].ID != "codex-home" || inv.Hooks[0].TrustID == "" || inv.Hooks[0].Facet != backend.FacetHooks {
+		t.Fatalf("unexpected openai hooks: %+v", inv.Hooks)
+	}
+}
+
+func TestDiscoverAgy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeFile(t, home, ".gemini/config/plugins/my-plug/plugin.json", `{"name":"my-plug","description":"Test plugin"}`)
+	writeFile(t, home, ".gemini/config/plugins/my-plug/skills/p-skill/SKILL.md", "---\nname: p-skill\ndescription: Plugin skill\n---\n")
+	writeFile(t, home, ".gemini/config/plugins/my-plug/rules/p-rule.md", "# Plugin rule\n")
+	writeFile(t, home, ".gemini/config/plugins/my-plug/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo hi"}]}]}}`)
+	writeFile(t, home, ".gemini/config/skills/solo/SKILL.md", "---\nname: solo\ndescription: Solo skill\n---\n")
+	writeFile(t, home, ".gemini/GEMINI.md", "# Gemini global rules\n")
+
+	mod, ok := backend.Get("agy")
+	if !ok {
+		t.Fatal("expected agy module to be registered")
+	}
+	if mod.Discover == nil {
+		t.Fatal("expected agy module to wire Discover")
+	}
+
+	inv, err := mod.Discover(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Discover(agy) error: %v", err)
+	}
+
+	if len(inv.Plugins) != 1 || inv.Plugins[0].ID != "my-plug" || inv.Plugins[0].Facet != backend.FacetPlugins {
+		t.Fatalf("unexpected agy plugins: %+v", inv.Plugins)
+	}
+	if inv.Plugins[0].Meta["bundle_dir"] == "" {
+		t.Fatalf("expected plugin bundle_dir metadata, got: %+v", inv.Plugins[0])
+	}
+
+	if len(inv.Skills) != 1 || inv.Skills[0].ID != "solo" || inv.Skills[0].Facet != backend.FacetSkills {
+		t.Fatalf("expected only solo skill (separate from plugin skills), got: %+v", inv.Skills)
+	}
+
+	if len(inv.Rules) != 1 || inv.Rules[0].Name != "GEMINI.md" || inv.Rules[0].Facet != backend.FacetRules {
+		t.Fatalf("unexpected agy rules: %+v", inv.Rules)
+	}
+
+	if len(inv.Hooks) != 0 {
+		t.Fatalf("expected agy hooks to be empty in this phase, got: %+v", inv.Hooks)
+	}
+}
+
+func TestDiscoverLocal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	writeFile(t, home, ".agents/skills/ask/SKILL.md", "---\nname: ask\ndescription: Ask mode\n---\n")
+	writeFile(t, home, ".claude/rules/style.md", "# Style guide\n")
+	writeFile(t, home, ".mcp.json", `{"mcpServers":{"local-fs":{"command":"echo","args":["hi"]}}}`)
+
+	mod, ok := backend.Get("local")
+	if !ok {
+		t.Fatal("expected local module to be registered")
+	}
+	if mod.Capabilities.Models {
+		t.Fatal("expected local module Capabilities.Models to be false")
+	}
+	if mod.AuthKind != backend.AuthNone {
+		t.Fatalf("expected local AuthKind=%q, got %q", backend.AuthNone, mod.AuthKind)
+	}
+	if mod.Discover == nil {
+		t.Fatal("expected local module to wire Discover")
+	}
+
+	inv, err := mod.Discover(context.Background(), "")
+	if err != nil {
+		t.Fatalf("Discover(local) error: %v", err)
+	}
+
+	if len(inv.Skills) != 1 || inv.Skills[0].ID != "ask" || inv.Skills[0].Facet != backend.FacetSkills {
+		t.Fatalf("unexpected local skills: %+v", inv.Skills)
+	}
+	if len(inv.Rules) != 1 || inv.Rules[0].Name != "style.md" || inv.Rules[0].Facet != backend.FacetRules {
+		t.Fatalf("unexpected local rules: %+v", inv.Rules)
+	}
+	if len(inv.MCP) != 1 || inv.MCP[0].ID != "local-fs" || inv.MCP[0].Facet != backend.FacetMCP {
+		t.Fatalf("unexpected local mcp: %+v", inv.MCP)
+	}
+}
