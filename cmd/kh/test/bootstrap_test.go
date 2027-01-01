@@ -251,7 +251,7 @@ func TestCompactBootstrapHostedWebActivation(t *testing.T) {
 
 func TestCompactBootstrapMandatoryFloorDiagnostic(t *testing.T) {
 	binary, _ := newEcosystemProviderRequests(t, func(int) *projectCLICall { return nil })
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"memory_max_tokens":0}`)
+	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"memory_max_tokens":0,"providers":{"local":{"imports":{"rules":["AGENTS.md"]}}}}`)
 	mandatory := "MANDATORY-GUIDANCE-" + strings.Repeat("binding ", 3000)
 	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), "AGENTS.md"), mandatory)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

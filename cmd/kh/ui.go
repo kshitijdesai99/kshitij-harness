@@ -853,7 +853,9 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 		return webui.ConfigPayload{}, fmt.Errorf("unsupported provider %q", cfg.Provider)
 	}
 	cfg.Provider = mod.ID
-	if mp := strings.TrimSpace(cfg.MemoryProvider); mp != "" {
+	mp := strings.TrimSpace(cfg.MemoryProvider)
+	cfg.MemoryProvider = mp
+	if mp != "" {
 		mmod, ok := backend.Get(mp)
 		if !ok || !mmod.Capabilities.Models {
 			return webui.ConfigPayload{}, fmt.Errorf("unsupported memory provider %q", cfg.MemoryProvider)

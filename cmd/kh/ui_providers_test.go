@@ -119,6 +119,17 @@ func TestWebAppSaveConfigAndSnapshotCapabilities(t *testing.T) {
 		t.Fatalf("expected openrouter with effort=false in snapshot, got provider=%q caps=%+v", snap.Provider, snap.ProviderCapabilities)
 	}
 
+	// SaveConfig trims whitespace-only memory_provider to empty string.
+	wsMem := config.Defaults
+	wsMem.MemoryProvider = "   "
+	payload, err = app.SaveConfig(ctx, wsMem)
+	if err != nil {
+		t.Fatalf("SaveConfig(whitespace memory_provider): %v", err)
+	}
+	if payload.Config.MemoryProvider != "" {
+		t.Fatalf("expected trimmed empty memory_provider, got %q", payload.Config.MemoryProvider)
+	}
+
 	// SaveConfig rejects non-model provider "local" and unknown memory_provider.
 	bad := config.Defaults
 	bad.Provider = "local"

@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"io"
+	"kh/internal/backend"
 	"kh/internal/config"
 	"kh/internal/delegation"
 	"kh/internal/ecosystem"
@@ -97,7 +98,7 @@ func parseWorkerSpawn(args []string) (workerSpawn, error) {
 	return s, nil
 }
 func workerCompatibility(directory string, cfg config.Config) string {
-	b, _ := json.Marshal([]any{directory, cfg.Provider, cfg.Model, cfg.Effort, cfg.Auto})
+	b, _ := json.Marshal([]any{directory, backend.Normalize(cfg.Provider), cfg.Model, cfg.Effort, cfg.Auto})
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 func (e *ecosystemRuntime) reuseTask(ctx context.Context, s workerSpawn, cfg config.Config) (string, bool, error) {

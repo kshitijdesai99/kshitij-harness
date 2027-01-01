@@ -500,6 +500,7 @@ func TestProjectConfigCLI(t *testing.T) {
 	for _, kind := range []string{"command", "skill"} {
 		t.Run("headless expands "+kind+" in provider request", func(t *testing.T) {
 			home, cwd := fixture(t, true)
+			projectCLIWrite(t, filepath.Join(home, ".kh", "config.json"), `{"auto":true,"memory_model":"off","memory_hybrid":false,"web_search":false,"providers":{"local":{"imports":{"rules":[".claude/CLAUDE.md"]}}}}`)
 			projectCLIWrite(t, filepath.Join(home, ".claude", "CLAUDE.md"), "HOME-CONTEXT")
 			projectCLIWrite(t, filepath.Join(filepath.Dir(cwd), ".agents", "rules", "parent.md"), "ANCESTOR-CONTEXT")
 			projectCLIWrite(t, filepath.Join(cwd, ".claude", "rules", "local.md"), "LOCAL-CONTEXT")

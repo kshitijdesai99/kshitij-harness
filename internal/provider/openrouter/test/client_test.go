@@ -328,3 +328,65 @@ func TestOpenRouterRegisteredInBackend(t *testing.T) {
 		t.Fatalf("expected non-nil module callbacks: %+v", mod)
 	}
 }
+
+func TestOpenRouterStreamIncompleteEOFReturnsError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test-eof-key")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"gen-eof\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"}}]}\n\n")
+		// Clean EOF without finish_reason or [DONE].
+	}))
+	defer srv.Close()
+
+	cfg := config.Defaults
+	cfg.Model = "openai/gpt-4o-mini"
+	client := openrouter.New(cfg, config.ProviderConfig{BaseURL: srv.URL}, nil, &captureOutput{})
+	_, err := client.Step(context.Background(), "hello", nil)
+	if err == nil || !strings.Contains(err.Error(), "incomplete stream") {
+		t.Fatalf("expected incomplete stream error, got: %v", err)
+	}
+}
+
+func TestOpenRouterStreamToolCallArgumentsValidation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test-args-key")
+
+	t.Run("malformed JSON returns error", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"gen-bad\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_bad\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"cmd\\\": \"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		cfg := config.Defaults
+		cfg.Model = "openai/gpt-4o-mini"
+		client := openrouter.New(cfg, config.ProviderConfig{BaseURL: srv.URL}, nil, &captureOutput{})
+		_, err := client.Step(context.Background(), "run", nil)
+		if err == nil || !strings.Contains(err.Error(), "malformed tool call arguments") {
+			t.Fatalf("expected malformed tool call arguments error, got: %v", err)
+		}
+	})
+
+	t.Run("empty arguments default to empty object", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"gen-empty\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_empty\",\"type\":\"function\",\"function\":{\"name\":\"ping\",\"arguments\":\"\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer srv.Close()
+
+		cfg := config.Defaults
+		cfg.Model = "openai/gpt-4o-mini"
+		client := openrouter.New(cfg, config.ProviderConfig{BaseURL: srv.URL}, nil, &captureOutput{})
+		calls, err := client.Step(context.Background(), "ping", nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(calls) != 1 || string(calls[0].Input) != "{}" {
+			t.Fatalf("expected single call with input {}, got: %+v", calls)
+		}
+	})
+}

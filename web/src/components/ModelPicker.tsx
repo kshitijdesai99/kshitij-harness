@@ -99,7 +99,7 @@ export function ModelPicker({
     )
   }, [currentCatalog, query])
 
-  const switchingProvider = activeTab !== provider
+  const switchingProvider = (currentCatalog?.id ?? activeTab) !== provider
 
   const handlePick = async (targetProvider: string, modelId: string, defaultEffort?: string) => {
     const trimmed = modelId.trim()

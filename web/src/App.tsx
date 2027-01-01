@@ -379,8 +379,8 @@ export function App() {
     for (const cat of catalogs) {
       if (cat.id === state?.provider) {
         const found = cat.models.find((m) => m.id === state?.model)
-        if (found) {
-          return found.supported_efforts ?? []
+        if (found?.supported_efforts?.length) {
+          return found.supported_efforts
         }
       }
     }

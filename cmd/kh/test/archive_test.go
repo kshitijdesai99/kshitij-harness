@@ -20,7 +20,11 @@ func TestConversationArchiveNewResumeToolsAndLiteralInput(t *testing.T) {
 		}
 		return nil
 	})
-	projectCLIWrite(t, filepath.Join(os.Getenv("HOME"), ".agents", "commands", "archive-test.md"), "Expanded command instructions.")
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectCLIWrite(t, filepath.Join(cwd, ".agents", "commands", "archive-test.md"), "Expanded command instructions.")
 	run := func(args ...string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

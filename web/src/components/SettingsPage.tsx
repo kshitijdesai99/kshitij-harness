@@ -1124,6 +1124,12 @@ export function SettingsPage({
                       onChange={(e) => update('memory_provider', e.target.value)}
                     >
                       <option value="">Follow active chat provider</option>
+                      {draft.memory_provider &&
+                        !modelProviders.some((p) => p.id === draft.memory_provider) && (
+                          <option value={draft.memory_provider}>
+                            {draft.memory_provider} (custom)
+                          </option>
+                        )}
                       {modelProviders.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.display_name} ({p.id})

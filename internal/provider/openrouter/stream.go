@@ -56,6 +56,8 @@ func (c *Client) readStream(r io.Reader, apiKey string) (calls []provider.Call, 
 	var assembled []*toolCall
 	displayed := false
 	messageID := ""
+	done := false
+	finished := false
 
 	messageEnd := func(status string) error {
 		if messageID == "" {
@@ -91,6 +93,7 @@ func (c *Client) readStream(r io.Reader, apiKey string) (calls []provider.Call, 
 			continue
 		}
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 
@@ -125,6 +128,9 @@ func (c *Client) readStream(r io.Reader, apiKey string) (calls []provider.Call, 
 
 		if len(chunk.Choices) == 0 {
 			continue
+		}
+		if strings.TrimSpace(chunk.Choices[0].FinishReason) != "" {
+			finished = true
 		}
 		delta := chunk.Choices[0].Delta
 
@@ -180,6 +186,9 @@ func (c *Client) readStream(r io.Reader, apiKey string) (calls []provider.Call, 
 	if sErr := sc.Err(); sErr != nil {
 		return nil, fmt.Errorf("openrouter: read stream: %s", redactKey(sErr.Error(), apiKey))
 	}
+	if !done && !finished {
+		return nil, errors.New("openrouter: incomplete stream: EOF before finish_reason or [DONE]")
+	}
 
 	if err := messageEnd("completed"); err != nil {
 		return nil, err
@@ -202,6 +211,8 @@ func (c *Client) readStream(r io.Reader, apiKey string) (calls []provider.Call, 
 		args := strings.TrimSpace(tc.Function.Arguments)
 		if args == "" {
 			args = "{}"
+		} else if !json.Valid([]byte(args)) {
+			return nil, fmt.Errorf("openrouter: malformed tool call arguments for %q", tc.Function.Name)
 		}
 		tc.Function.Arguments = args
 		msg.ToolCalls = append(msg.ToolCalls, *tc)

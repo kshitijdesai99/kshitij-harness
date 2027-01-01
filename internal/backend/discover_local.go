@@ -43,6 +43,9 @@ func DiscoverLocal(ctx context.Context, homeDir string) (EcosystemInventory, err
 	// Rules from ~/AGENTS.md, ~/CLAUDE.md, ~/.claude/rules, ~/.agents/rules, and root claude/agents docs.
 	seenRules := map[string]bool{}
 	addRule := func(item EcosystemItem) {
+		if rel, err := filepath.Rel(home, item.Path); err == nil && rel != "" && !strings.HasPrefix(rel, "..") {
+			item.ID = filepath.ToSlash(rel)
+		}
 		key := item.Path
 		if seenRules[key] {
 			return

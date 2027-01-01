@@ -108,6 +108,8 @@ func TestDiscoverLocal(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	writeFile(t, home, ".agents/skills/ask/SKILL.md", "---\nname: ask\ndescription: Ask mode\n---\n")
+	writeFile(t, home, "AGENTS.md", "# Root agents\n")
+	writeFile(t, home, ".claude/AGENTS.md", "# Claude agents\n")
 	writeFile(t, home, ".claude/rules/style.md", "# Style guide\n")
 	writeFile(t, home, ".mcp.json", `{"mcpServers":{"local-fs":{"command":"echo","args":["hi"]}}}`)
 
@@ -133,8 +135,26 @@ func TestDiscoverLocal(t *testing.T) {
 	if len(inv.Skills) != 1 || inv.Skills[0].ID != "ask" || inv.Skills[0].Facet != backend.FacetSkills {
 		t.Fatalf("unexpected local skills: %+v", inv.Skills)
 	}
-	if len(inv.Rules) != 1 || inv.Rules[0].Name != "style.md" || inv.Rules[0].Facet != backend.FacetRules {
-		t.Fatalf("unexpected local rules: %+v", inv.Rules)
+	if len(inv.Rules) != 3 {
+		t.Fatalf("expected 3 local rules with distinct home-relative IDs, got: %+v", inv.Rules)
+	}
+	wantRules := map[string]string{
+		".claude/AGENTS.md":      "AGENTS.md",
+		".claude/rules/style.md": "style.md",
+		"AGENTS.md":              "AGENTS.md",
+	}
+	for _, r := range inv.Rules {
+		wantName, ok := wantRules[r.ID]
+		if !ok {
+			t.Fatalf("unexpected rule ID %q in %+v", r.ID, inv.Rules)
+		}
+		if r.Name != wantName || r.Facet != backend.FacetRules {
+			t.Fatalf("unexpected rule %+v: want Name=%q Facet=%q", r, wantName, backend.FacetRules)
+		}
+		delete(wantRules, r.ID)
+	}
+	if len(wantRules) != 0 {
+		t.Fatalf("missing expected rules: %+v", wantRules)
 	}
 	if len(inv.MCP) != 1 || inv.MCP[0].ID != "local-fs" || inv.MCP[0].Facet != backend.FacetMCP {
 		t.Fatalf("unexpected local mcp: %+v", inv.MCP)
