@@ -825,7 +825,8 @@ func (a *webApp) buildProviderModuleView(ctx context.Context, mod backend.Provid
 	}
 	var inv backend.EcosystemInventory
 	if mod.Discover != nil {
-		if discovered, err := mod.Discover(ctx, a.cwd); err == nil {
+		homeDir, _ := os.UserHomeDir()
+		if discovered, err := mod.Discover(ctx, homeDir); err == nil {
 			inv = discovered
 		}
 	}

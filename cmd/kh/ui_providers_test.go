@@ -252,3 +252,48 @@ func TestWebAppResolveFoundationReResolvesWhenImportsChange(t *testing.T) {
 		t.Fatalf("foundationCache size after new selection = %d, want 2", len(app.foundationCache))
 	}
 }
+
+func TestWebAppListProvidersScansUserHomeNotCwd(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	emptyCwd := t.TempDir()
+
+	writeFile := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", filepath.Dir(full), err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", full, err)
+		}
+	}
+
+	writeFile(".codex/skills/my-skill/SKILL.md", "---\nname: my-skill\n---\n")
+	writeFile(".gemini/config/plugins/my-plug/plugin.json", `{"name":"my-plug","description":"test plugin"}`)
+	writeFile(".agents/skills/ask/SKILL.md", "---\nname: ask\n---\n")
+
+	app := &webApp{
+		cwd:     emptyCwd,
+		baseCfg: config.Defaults,
+		broker:  webui.NewBroker(),
+	}
+	views, err := app.ListProviders(context.Background())
+	if err != nil {
+		t.Fatalf("ListProviders: %v", err)
+	}
+	byID := make(map[string]webui.ProviderModuleView, len(views))
+	for _, v := range views {
+		byID[v.ID] = v
+	}
+
+	if got := byID["openai"].Inventory.Skills; len(got) != 1 || got[0].ID != "my-skill" {
+		t.Fatalf("openai skills = %+v, want [my-skill]", got)
+	}
+	if got := byID["agy"].Inventory.Plugins; len(got) != 1 || got[0].ID != "my-plug" {
+		t.Fatalf("agy plugins = %+v, want [my-plug]", got)
+	}
+	if got := byID["local"].Inventory.Skills; len(got) != 1 || got[0].ID != "ask" {
+		t.Fatalf("local skills = %+v, want [ask]", got)
+	}
+}
