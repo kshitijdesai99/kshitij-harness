@@ -609,6 +609,8 @@ export function App() {
           <SettingsPage
             catalogs={catalogs}
             providers={providers}
+            modelsLoading={loadingModels}
+            onRefreshModels={() => loadModels(true)}
             initialSection={settingsSection}
             onSaved={() => {
               fetchState().then(setState).catch(() => {})

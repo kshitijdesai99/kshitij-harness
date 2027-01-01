@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { fetchConfig, fetchProviders, saveConfig, saveProviderKey } from '../api'
+import { ModelPicker } from './ModelPicker'
 import {
   clearProviderImports,
   isImportChecked,
@@ -39,10 +40,32 @@ import type {
 interface SettingsPageProps {
   catalogs: ProviderCatalog[]
   providers?: ProviderModuleView[]
+  modelsLoading?: boolean
+  onRefreshModels?: () => Promise<void>
   initialSection?: SettingsSection
   onSaved?: () => void
   onProvidersChanged?: () => void
   onError: (msg: string) => void
+}
+
+/** Resolve the effective provider for background learning, falling back to the active chat provider. */
+export function resolveLearningProvider(
+  config: Pick<HarnessConfig, 'memory_provider' | 'provider'>,
+): string {
+  return config.memory_provider || config.provider
+}
+
+/** Apply a background learning model selection, updating provider and model in one state transition. */
+export function applyLearningModelSelection(
+  config: HarnessConfig,
+  providerId: string,
+  modelId: string,
+): HarnessConfig {
+  return {
+    ...config,
+    memory_provider: providerId,
+    memory_model: modelId,
+  }
 }
 
 export type SettingsSection =
@@ -73,6 +96,8 @@ const FACET_LABELS: Record<ImportFacet, string> = {
 export function SettingsPage({
   catalogs,
   providers: initialProviders = [],
+  modelsLoading = false,
+  onRefreshModels,
   initialSection = 'model',
   onSaved,
   onProvidersChanged,
@@ -1143,16 +1168,44 @@ export function SettingsPage({
                 )}
 
                 {learningMode === 'custom' && (
-                  <label className="form-field">
-                    <span>Learning Model ID</span>
-                    <input
-                      type="text"
-                      className="mono-input"
-                      value={draft.memory_model}
-                      onChange={(e) => update('memory_model', e.target.value)}
-                      placeholder="e.g. gpt-6.2-sol or gemini-helium-low"
-                    />
-                  </label>
+                  <div className="form-grid-2">
+                    <div className="form-field">
+                      <span>Learning Model</span>
+                      <div className="settings-model-picker">
+                        <ModelPicker
+                          provider={resolveLearningProvider(draft)}
+                          model={draft.memory_model}
+                          running={false}
+                          catalogs={catalogs}
+                          providers={providerModules}
+                          loading={modelsLoading}
+                          onRefresh={onRefreshModels ?? (async () => {})}
+                          onSelect={async (providerId, modelId) => {
+                            setDraft((prev) =>
+                              prev
+                                ? applyLearningModelSelection(prev, providerId, modelId)
+                                : prev,
+                            )
+                          }}
+                        />
+                      </div>
+                      <small>
+                        Search live provider catalogs or set a custom model slug.
+                      </small>
+                    </div>
+
+                    <label className="form-field">
+                      <span>Learning Model ID</span>
+                      <input
+                        type="text"
+                        className="mono-input"
+                        value={draft.memory_model}
+                        onChange={(e) => update('memory_model', e.target.value)}
+                        placeholder="e.g. gpt-6.2-sol or gemini-helium-low"
+                      />
+                      <small>Direct model ID override saved to config.</small>
+                    </label>
+                  </div>
                 )}
 
                 <label className="form-field">

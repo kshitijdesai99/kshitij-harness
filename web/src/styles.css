@@ -1059,6 +1059,22 @@ select option {
   width: 340px;
 }
 
+.settings-model-picker .popover-anchor {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.settings-model-picker .model-trigger {
+  max-width: 100%;
+  height: 36px;
+}
+
+.settings-model-picker .model-popover {
+  left: 0;
+  right: auto;
+  max-width: calc(100vw - 64px);
+}
+
 .model-trigger {
   max-width: 280px;
 }
