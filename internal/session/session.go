@@ -139,7 +139,10 @@ func Save(id string, b []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), name)
+	if err := os.Rename(f.Name(), name); err != nil {
+		return err
+	}
+	return TouchMeta(id)
 }
 
 func Load(id string) ([]byte, error) {

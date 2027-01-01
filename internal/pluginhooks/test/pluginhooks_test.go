@@ -30,9 +30,14 @@ func TestRunnerJSONEnvironmentAndShell(t *testing.T) {
 	h.Env = map[string]string{"EXPECTED": r.ConfigDir, "EXPECTED_PROJECT": in.Cwd}
 	h.Matcher = "startup"
 	h.Plugin = "atlas-notes"
+	h.PluginRoot = "/plugins/atlas-notes"
 	got := r.Run(context.Background(), []projectconfig.Hook{h}, in)
-	if len(got.Diagnostics) > 0 || len(got.Context) != 2 || got.Context[0].Text != "notice" || got.Context[1].Text != "context" || got.Context[0].Kind != "systemMessage" || got.Context[1].Kind != "additionalContext" || got.Context[1].Event != in.Event || got.Context[1].Plugin != h.Plugin {
+	if len(got.Diagnostics) > 0 || len(got.Context) != 2 || got.Context[0].Text != "notice" || got.Context[1].Text != "context" || got.Context[0].Kind != "systemMessage" || got.Context[1].Kind != "additionalContext" || got.Context[1].Event != in.Event || got.Context[1].Plugin != h.Plugin || got.Context[0].PluginRoot != h.PluginRoot || got.Context[1].PluginRoot != h.PluginRoot {
 		t.Fatalf("%+v", got)
+	}
+	raw, err := json.Marshal(got.Context[0])
+	if err != nil || !strings.Contains(string(raw), `"plugin_root":"/plugins/atlas-notes"`) {
+		t.Fatalf("expected plugin_root in JSON: %s (%v)", raw, err)
 	}
 	env := r.Environment(in, "/plugin")
 	if len(env) != 5 || env["CLAUDE_PLUGIN_ROOT"] != "/plugin" {

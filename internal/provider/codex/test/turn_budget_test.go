@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"kh/internal/config"
 	"kh/internal/provider"
+	"kh/internal/provider/codex"
 )
 
 func TestCodexTurnUsageCountsRetryAndLatestReportedContext(t *testing.T) {
@@ -69,29 +71,48 @@ func TestCodexLeanHistoryPreservesCheckpointAndRuntimeIsEphemeral(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	body := "HEAD:" + strings.Repeat("x", 1700) + "THIS-MIDDLE" + strings.Repeat("y", 1700) + ":TAIL"
-	p.SetRuntimeContext("live role one")
-	step("first", nil)
-	step("", []provider.Result{{ID: "ordinary", Output: body}, {ID: "failure", Output: "FAIL:" + body, IsError: true}, {ID: "exact", Output: "EXACT:" + body, PreserveOutput: true}})
-	p.SetRuntimeContext("live role two")
-	step("second", nil)
+
+	// Small histories (< 64 KiB) keep older tool results unclipped so prompt cache is preserved.
+	smallBody := "SMALL-HEAD:" + strings.Repeat("a", 1700) + "SMALL-MIDDLE" + strings.Repeat("b", 1700) + ":SMALL-TAIL"
+	step("s1", nil)
+	step("", []provider.Result{{ID: "small-ordinary", Output: smallBody}})
+	step("s2", nil)
+	step("s3", nil)
+	if !strings.Contains(wire, smallBody) || strings.Contains(wire, "output clipped") {
+		t.Fatal("small history clipped older output unnecessarily, breaking prompt cache")
+	}
+
+	// Large histories (> 64 KiB) clip ordinary results after 2 user messages while preserving errors/exact outputs.
+	p2 := codex.New(config.Defaults, nil, nil)
+	step2 := func(msg string, results []provider.Result) {
+		t.Helper()
+		if _, err := p2.Step(ctx, msg, results); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "HEAD:" + strings.Repeat("x", 12000) + "THIS-MIDDLE" + strings.Repeat("y", 12000) + ":TAIL"
+	p2.SetRuntimeContext("live role one")
+	step2("first", nil)
+	step2("", []provider.Result{{ID: "ordinary", Output: body}, {ID: "failure", Output: "FAIL:" + body, IsError: true}, {ID: "exact", Output: "EXACT:" + body, PreserveOutput: true}})
+	p2.SetRuntimeContext("live role two")
+	step2("second", nil)
 	if !strings.Contains(wire, body) || !strings.Contains(wire, "live role two") || strings.Contains(wire, "live role one") || strings.Count(wire, "THIS-MIDDLE") != 3 {
 		t.Fatal("immediate follow-up lost exact output or retained stale runtime state")
 	}
-	state, err := p.Save()
+	state, err := p2.Save()
 	if err != nil || strings.Contains(string(state), "live role") || !strings.Contains(string(state), body) {
 		t.Fatal("checkpoint lost result text or saved runtime context", err)
 	}
-	p.SetRuntimeContext("")
-	if err := p.Load(state); err != nil {
+	p2.SetRuntimeContext("")
+	if err := p2.Load(state); err != nil {
 		t.Fatal(err)
 	}
-	p.SetMemory(provider.MemoryHeader + "\n[memory #1] fact fixture: reference")
-	step("third", nil)
+	p2.SetMemory(provider.MemoryHeader + "\n[memory #1] fact fixture: reference")
+	step2("third", nil)
 	if strings.Count(wire, "THIS-MIDDLE") != 2 || !strings.Contains(wire, `"call_id":"ordinary","output":"HEAD:`) || !strings.Contains(wire, "output clipped") || strings.Contains(wire, "kh_compact_output") || strings.Contains(wire, "live role") {
 		t.Fatal("wire projection lost protected output, failed to clip old output, or exposed metadata")
 	}
-	state, err = p.Save()
+	state, err = p2.Save()
 	if err != nil || strings.Count(string(state), "THIS-MIDDLE") != 3 {
 		t.Fatal("projection mutated the checkpoint", err)
 	}

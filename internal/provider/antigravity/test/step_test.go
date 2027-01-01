@@ -301,3 +301,37 @@ func TestApplyUsageTokenAccounting(t *testing.T) {
 		})
 	}
 }
+
+func TestAntigravityContextAppendAndPendingContextSaveLoad(t *testing.T) {
+	ndjson := `{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"ok"}}` + "\n"
+	installFakeAgy(t, ndjson)
+
+	c1 := antigravity.New(config.Config{Model: "gemini-4-neon-high"}, &captureOutput{})
+	c1.SetContext("first")
+	c1.SetContext("")
+	c1.SetContext("handoff context")
+	c1.SetContext("hook guidance")
+
+	saved, err := c1.Save()
+	if err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	if !strings.Contains(string(saved), `handoff context\n\nhook guidance`) {
+		t.Fatalf("saved state missing appended pending_context: %s", saved)
+	}
+
+	c2 := antigravity.New(config.Config{Model: "gemini-4-neon-high"}, &captureOutput{})
+	if err := c2.Load(saved); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if _, err := c2.Step(context.Background(), "user prompt", nil); err != nil {
+		t.Fatalf("Step failed: %v", err)
+	}
+	after, err := c2.Save()
+	if err != nil {
+		t.Fatalf("Save after Step failed: %v", err)
+	}
+	if strings.Contains(string(after), "pending_context") {
+		t.Fatalf("pending_context should be consumed after Step, got %s", after)
+	}
+}

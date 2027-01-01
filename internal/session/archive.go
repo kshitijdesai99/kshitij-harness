@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -177,9 +178,23 @@ func (a *Archive) AppendTurnStats(stats TurnStatsRecord) error {
 	if a == nil {
 		return nil
 	}
+	if stats.Timestamp.IsZero() {
+		stats.Timestamp = time.Now().UTC()
+	}
 	return a.Append(ArchiveRecord{
 		Event:     provider.Event{Type: "turn_stats"},
 		TurnStats: &stats,
+	})
+}
+
+// AppendNotice records a session notice (such as a provider switch) in the archive.
+func (a *Archive) AppendNotice(text string) error {
+	text = strings.TrimSpace(text)
+	if a == nil || text == "" {
+		return nil
+	}
+	return a.Append(ArchiveRecord{
+		Event: provider.Event{Type: "notice", Text: text},
 	})
 }
 

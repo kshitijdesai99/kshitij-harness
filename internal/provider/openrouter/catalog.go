@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"kh/internal/config"
@@ -82,5 +83,74 @@ func ListModels(ctx context.Context, pcfg config.ProviderConfig) ([]provider.Mod
 			ContextWindow: m.ContextLength,
 		})
 	}
+	cacheModelWindows(resolveBaseURL(pcfg), out)
 	return out, nil
+}
+
+var (
+	windowCacheMu sync.RWMutex
+	windowCache   = map[string]map[string]int{}
+)
+
+func cacheModelWindows(baseURL string, models []provider.ModelInfo) {
+	if len(models) == 0 {
+		return
+	}
+	windows := make(map[string]int, len(models))
+	for _, m := range models {
+		if m.ID != "" && m.ContextWindow > 0 {
+			windows[m.ID] = m.ContextWindow
+		}
+	}
+	if len(windows) == 0 {
+		return
+	}
+	windowCacheMu.Lock()
+	windowCache[baseURL] = windows
+	windowCacheMu.Unlock()
+}
+
+func cachedModelWindow(pcfg config.ProviderConfig, model string) (int, bool) {
+	baseURL := resolveBaseURL(pcfg)
+	windowCacheMu.RLock()
+	windows, ok := windowCache[baseURL]
+	var w int
+	if ok {
+		w = windows[model]
+	}
+	windowCacheMu.RUnlock()
+	return w, ok
+}
+
+type windowCatalog struct {
+	done    chan struct{}
+	windows map[string]int
+}
+
+func startWindowCatalog(pcfg config.ProviderConfig) *windowCatalog {
+	cat := &windowCatalog{done: make(chan struct{})}
+	go func() {
+		defer close(cat.done)
+		models, err := ListModels(context.Background(), pcfg)
+		if err != nil {
+			return
+		}
+		windows := make(map[string]int, len(models))
+		for _, m := range models {
+			if m.ID != "" && m.ContextWindow > 0 {
+				windows[m.ID] = m.ContextWindow
+			}
+		}
+		cat.windows = windows
+	}()
+	return cat
+}
+
+func (cat *windowCatalog) readyWindow(model string) int {
+	select {
+	case <-cat.done:
+		return cat.windows[model]
+	default:
+		return 0
+	}
 }

@@ -39,9 +39,10 @@ type chatMessage struct {
 }
 
 type savedState struct {
-	Session  string        `json:"session"`
-	Model    string        `json:"model,omitempty"`
-	Messages []chatMessage `json:"messages"`
+	Session        string        `json:"session"`
+	Model          string        `json:"model,omitempty"`
+	Messages       []chatMessage `json:"messages"`
+	PendingContext string        `json:"pending_context,omitempty"`
 }
 
 // Client implements provider.Provider for OpenRouter's Chat Completions API.
@@ -64,6 +65,7 @@ type Client struct {
 	session             string
 	stats               provider.Stats
 	start               time.Time
+	windowCatalog       *windowCatalog
 	idleTimeout         time.Duration
 }
 
@@ -108,7 +110,17 @@ func New(c config.Config, pcfg config.ProviderConfig, ts []tools.Tool, out provi
 
 func (c *Client) SetEventObserver(observe func(provider.Event) error) { c.observe = observe }
 func (c *Client) SetMemory(text string)                              { c.memory = text }
-func (c *Client) SetContext(text string)                             { c.context = text }
+func (c *Client) SetContext(text string) {
+	if text == "" {
+		c.context = ""
+		return
+	}
+	if c.context != "" {
+		c.context += "\n\n" + text
+		return
+	}
+	c.context = text
+}
 func (c *Client) SetRuntimeContext(text string)                      { c.runtimeContext = text }
 
 func (c *Client) Use(model, effort string) (string, string) {
@@ -126,6 +138,16 @@ func (c *Client) Stats() provider.Stats {
 	s.Attempts, s.Completed = c.attempts, c.completed
 	c.stats = provider.Stats{}
 	c.attempts, c.completed = 0, 0
+	if s.UsageReports > 0 {
+		if w, ok := cachedModelWindow(c.pcfg, c.model); ok {
+			s.Window = w
+		} else {
+			if c.windowCatalog == nil {
+				c.windowCatalog = startWindowCatalog(c.pcfg)
+			}
+			s.Window = c.windowCatalog.readyWindow(c.model)
+		}
+	}
 	return s
 }
 
@@ -142,9 +164,10 @@ func (c *Client) LastStepResponse() string { return c.lastStepResponse }
 
 func (c *Client) Save() ([]byte, error) {
 	return json.Marshal(savedState{
-		Session:  c.session,
-		Model:    c.model,
-		Messages: c.messages,
+		Session:        c.session,
+		Model:          c.model,
+		Messages:       c.messages,
+		PendingContext: c.context,
 	})
 }
 
@@ -161,6 +184,7 @@ func (c *Client) Load(b []byte) error {
 		c.model = model
 	}
 	c.messages = s.Messages
+	c.context = s.PendingContext
 	c.runtimeContext = ""
 	return nil
 }

@@ -2516,17 +2516,27 @@ func (s *webChatSession) SwitchProvider(targetProvider, targetModel, targetEffor
 	}
 	s.chatConfig = cfg
 	exportModel(p, targetProvider)
-	_ = s.chat.snapshotFork()
+	s.chat.hooks.resetGuidance()
+	if s.chat.id != "" {
+		_ = s.chat.save()
+	} else {
+		_ = s.chat.snapshotFork()
+	}
 
 	providerLabel := targetProvider
 	if m, ok := backend.Get(targetProvider); ok && m.DisplayName != "" {
 		providerLabel = m.DisplayName
 	}
+	var switchNotice string
 	if handoff != "" {
-		s.Notice(fmt.Sprintf("Switched to %s (%s) — carried over conversation context", providerLabel, targetModel))
+		switchNotice = fmt.Sprintf("Switched to %s (%s): carried over conversation context", providerLabel, targetModel)
 	} else {
-		s.Notice(fmt.Sprintf("Switched to %s (%s)", providerLabel, targetModel))
+		switchNotice = fmt.Sprintf("Switched to %s (%s)", providerLabel, targetModel)
 	}
+	if s.chat.archive != nil {
+		_ = s.chat.archive.AppendNotice(switchNotice)
+	}
+	s.Notice(switchNotice)
 	return nil
 }
 
@@ -3225,6 +3235,7 @@ func (s *webChatSession) handleTurnStats(stats provider.Stats, elapsed time.Dura
 			modelName, effort = s.chat.model.Use("", "")
 		}
 		_ = s.chat.archive.AppendTurnStats(session.TurnStatsRecord{
+			Timestamp:     time.Now().UTC(),
 			Provider:      s.chat.backend,
 			Model:         modelName,
 			Effort:        effort,
@@ -3358,6 +3369,15 @@ func (s *webChatSession) replayArchiveRecords(records []session.ArchiveRecord) {
 				Name:      r.Name,
 				Text:      r.Text,
 			})
+		case "notice":
+			if strings.TrimSpace(r.Text) != "" {
+				s.timeline = append(s.timeline, webui.TimelineItem{
+					ID:        s.nextID("notice"),
+					Kind:      "notice",
+					Timestamp: r.Timestamp,
+					Text:      r.Text,
+				})
+			}
 		}
 	}
 }

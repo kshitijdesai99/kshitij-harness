@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"kh/internal/backend"
 	"kh/internal/config"
@@ -491,5 +492,118 @@ func TestOpenRouterGenerateTitle(t *testing.T) {
 		if _, hasTools := requests[i]["tools"]; hasTools {
 			t.Fatalf("request %d unexpectedly sent tools: %#v", i, requests[i]["tools"])
 		}
+	}
+}
+
+func TestOpenRouterContextAppendAndPendingContextSaveLoad(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test-context-key")
+
+	var mu sync.Mutex
+	var requests []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		requests = append(requests, body)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"gen-ctx\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	cfg := config.Defaults
+	cfg.Model = "openai/gpt-4o-mini"
+	pcfg := config.ProviderConfig{BaseURL: srv.URL}
+
+	c1 := openrouter.New(cfg, pcfg, nil, &captureOutput{})
+	c1.SetContext("first context")
+	c1.SetContext("")
+	c1.SetContext("handoff context")
+	c1.SetContext("hook context")
+
+	saved, err := c1.Save()
+	if err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	c2 := openrouter.New(cfg, pcfg, nil, &captureOutput{})
+	if err := c2.Load(saved); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if _, err := c2.Step(context.Background(), "next question", nil); err != nil {
+		t.Fatalf("Step failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 1 {
+		t.Fatalf("len(requests) = %d, want 1", len(requests))
+	}
+	rawMsgs, _ := json.Marshal(requests[0]["messages"])
+	if !strings.Contains(string(rawMsgs), "handoff context\\n\\nhook context") {
+		t.Fatalf("missing appended pending context in messages: %s", rawMsgs)
+	}
+}
+
+func TestOpenRouterStatsWindowPopulatedFromCatalogCacheAndLazyFetch(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OPENROUTER_API_KEY", "sk-or-test-window-key")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":[{"id":"openai/gpt-4o-mini","name":"GPT-4o Mini","context_length":128000}]}`)
+		case "/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"gen-w\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Defaults
+	cfg.Model = "openai/gpt-4o-mini"
+	pcfg := config.ProviderConfig{BaseURL: srv.URL}
+
+	// Lazy fetch path when ListModels has not been called for this server yet.
+	lazyClient := openrouter.New(cfg, pcfg, nil, &captureOutput{})
+	if _, err := lazyClient.Step(context.Background(), "hello", nil); err != nil {
+		t.Fatalf("lazy Step 1 failed: %v", err)
+	}
+	_ = lazyClient.Stats()
+	deadline := time.Now().Add(3 * time.Second)
+	gotWindow := 0
+	for time.Now().Before(deadline) {
+		if _, err := lazyClient.Step(context.Background(), "hello 2", nil); err != nil {
+			t.Fatalf("lazy Step 2 failed: %v", err)
+		}
+		if s := lazyClient.Stats(); s.Window > 0 {
+			gotWindow = s.Window
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if gotWindow != 128000 {
+		t.Fatalf("lazy Stats().Window = %d, want 128000", gotWindow)
+	}
+
+	// Warm cache path after ListModels ran.
+	warmClient := openrouter.New(cfg, pcfg, nil, &captureOutput{})
+	if _, err := warmClient.Step(context.Background(), "warm", nil); err != nil {
+		t.Fatalf("warm Step failed: %v", err)
+	}
+	if s := warmClient.Stats(); s.Window != 128000 {
+		t.Fatalf("warm Stats().Window = %d, want 128000", s.Window)
 	}
 }

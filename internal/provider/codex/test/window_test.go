@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -120,5 +122,44 @@ func assertWindowUsage(t *testing.T, got provider.Stats, window int) {
 	t.Helper()
 	if want := (provider.Stats{Attempts: 1, Completed: 1, UsageReports: 1, In: 10, Out: 5, Context: 15, Window: window}); got != want {
 		t.Fatalf("Stats() = %+v, want %+v", got, want)
+	}
+}
+
+func TestCodexWindowSeededSynchronouslyFromModelsCache(t *testing.T) {
+	p := mockCodex(t, "")
+	p.Use("gpt-5.4", "medium")
+	fresh := accessToken(time.Now().Add(time.Hour))
+	tokenFile(t, fresh)
+	cacheDir := filepath.Join(os.Getenv("HOME"), ".codex")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "models_cache.json"), []byte(`{"models":[{"slug":"gpt-5.4","context_window":272000}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	defer close(release)
+	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/backend-api/codex/responses":
+			return retryResponse(http.StatusOK, completeEvent), nil
+		case "/backend-api/codex/models":
+			select {
+			case <-release:
+				return retryResponse(http.StatusOK, `{"models":[]}`), nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		default:
+			return nil, fmt.Errorf("unexpected path %s", r.URL.Path)
+		}
+	})
+
+	if _, err := p.Step(retryContext(t), "turn 1", nil); err != nil {
+		t.Fatal(err)
+	}
+	got := p.Stats()
+	if got.Window != 272000 {
+		t.Fatalf("turn 1 Window = %d, want 272000", got.Window)
 	}
 }

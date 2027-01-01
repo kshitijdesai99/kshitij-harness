@@ -203,3 +203,45 @@ func TestArchiveRejectsInvalidIDsAndSymlinks(t *testing.T) {
 		t.Fatal("symlink target modified")
 	}
 }
+
+func TestArchiveTurnStatsTimestampAndNotice(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a, err := session.OpenArchive("ts-notice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AppendTurnStats(session.TurnStatsRecord{
+		Provider: "codex",
+		Model:    "gpt-5.4",
+		InTokens: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AppendNotice("Switched to OpenAI Codex (gpt-5.4): carried over conversation context"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(session.Folder(), "ts-notice.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []session.ArchiveRecord
+	if err := session.ReadArchive(strings.NewReader(string(raw)), func(r session.ArchiveRecord) error {
+		got = append(got, r)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("len(records) = %d, want 2", len(got))
+	}
+	if got[0].Type != "turn_stats" || got[0].TurnStats == nil || got[0].TurnStats.Timestamp.IsZero() {
+		t.Fatalf("expected non-zero turn_stats.timestamp, got %+v", got[0])
+	}
+	if got[1].Type != "notice" || !strings.Contains(got[1].Text, "Switched to OpenAI Codex") {
+		t.Fatalf("expected notice record, got %+v", got[1])
+	}
+}

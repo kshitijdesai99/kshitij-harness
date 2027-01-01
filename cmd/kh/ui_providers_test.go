@@ -14,6 +14,7 @@ import (
 	"kh/internal/mcp"
 	"kh/internal/projectconfig"
 	"kh/internal/provider"
+	"kh/internal/session"
 	"kh/internal/tools"
 	"kh/internal/webui"
 )
@@ -486,5 +487,66 @@ func TestSessionActiveImportsUsesLoadedAndTrustedItems(t *testing.T) {
 	}
 	if got := sessionActiveImports(&chat{}); got != nil {
 		t.Fatalf("empty session imports should be omitted, got %+v", got)
+	}
+}
+
+func TestWebChatSessionSwitchProviderArchivesNoticeWithoutEmDashAndSavesHandoff(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(t.TempDir())
+
+	sessID := "20270101-130000.000000001"
+	arch, err := session.OpenArchive(sessID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer arch.Close()
+
+	cfg := config.Defaults
+	cfg.Provider = "openai"
+	ws := newWebChatSession(webui.NewBroker())
+	ws.chatConfig = cfg
+	ws.timeline = []webui.TimelineItem{
+		{Kind: "user", Text: "audit the harness"},
+		{Kind: "assistant", Text: "found 6 issues"},
+	}
+	ws.chat = &chat{
+		id:      sessID,
+		backend: "openai",
+		archive: arch,
+		policy:  tools.NewApprovalPolicy(false),
+	}
+
+	if err := ws.SwitchProvider("openrouter", "openai/gpt-4o-mini", "", nil); err != nil {
+		t.Fatalf("SwitchProvider: %v", err)
+	}
+
+	var sawNotice bool
+	for _, it := range ws.timeline {
+		if it.Kind == "notice" && strings.Contains(it.Text, "Switched to OpenRouter") {
+			sawNotice = true
+			if strings.Contains(it.Text, "—") {
+				t.Fatalf("switch notice contains em dash: %q", it.Text)
+			}
+		}
+	}
+	if !sawNotice {
+		t.Fatalf("missing switch notice in timeline: %+v", ws.timeline)
+	}
+
+	rawArchive, err := os.ReadFile(filepath.Join(session.Folder(), sessID+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawArchive), `"type":"notice"`) || !strings.Contains(string(rawArchive), "Switched to OpenRouter") {
+		t.Fatalf("switch notice not persisted to archive: %s", rawArchive)
+	}
+
+	saved, err := session.Load(sessID)
+	if err != nil {
+		t.Fatalf("session.Load: %v", err)
+	}
+	if !strings.Contains(string(saved), `"pending_context"`) || !strings.Contains(string(saved), "audit the harness") {
+		t.Fatalf("saved session missing handoff pending_context: %s", saved)
 	}
 }

@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var metaMu sync.Mutex
 
 // Meta stores lightweight UI metadata beside a session snapshot without
 // modifying opaque provider-owned conversation state.
@@ -49,6 +52,8 @@ func saveMeta(id string, mutate func(*Meta)) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
+	metaMu.Lock()
+	defer metaMu.Unlock()
 	m := LoadMeta(id)
 	mutate(&m)
 	m.UpdatedAt = time.Now().UTC()
@@ -90,6 +95,12 @@ func SaveParentSession(id, parentSessionID string) error {
 		return nil
 	}
 	return saveMeta(id, func(m *Meta) { m.ParentSessionID = parentSessionID })
+}
+
+// TouchMeta refreshes UpdatedAt in the session's metadata sidecar while
+// preserving existing Title and ParentSessionID fields.
+func TouchMeta(id string) error {
+	return saveMeta(id, func(*Meta) {})
 }
 
 // Delete removes a saved session snapshot, its JSONL event archive, metadata

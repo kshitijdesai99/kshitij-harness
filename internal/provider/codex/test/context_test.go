@@ -170,3 +170,41 @@ func TestContextClearDoesNotLeakPendingState(t *testing.T) {
 		t.Fatalf("cleared context leaked: %v", input)
 	}
 }
+
+func TestContextAppendAndPendingContextSaveLoad(t *testing.T) {
+	p := mockCodex(t, completeEvent)
+	p.SetContext("handoff summary")
+	p.SetContext("hook guidance")
+	p.SetContext("")
+	p.SetContext("handoff summary")
+	p.SetContext("hook guidance")
+
+	saved, err := p.Save()
+	if err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	resumed := codex.New(config.Defaults, nil, nil)
+	if err := resumed.Load(saved); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	var sent []map[string]any
+	http.DefaultClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent = toolImageInput(t, b)
+		return retryResponse(200, completeEvent), nil
+	})
+	if _, err := resumed.Step(context.Background(), "follow up", nil); err != nil {
+		t.Fatalf("Step failed: %v", err)
+	}
+	if len(sent) < 2 || sent[0]["role"] != "developer" {
+		t.Fatalf("expected developer context first, got %+v", sent)
+	}
+	contentBytes, _ := json.Marshal(sent[0]["content"])
+	if !strings.Contains(string(contentBytes), "handoff summary\\n\\nhook guidance") {
+		t.Fatalf("expected appended pending context, got %s", contentBytes)
+	}
+}

@@ -43,11 +43,12 @@ type Input struct {
 // Context preserves the provenance of each hook output field.
 // JSON encoding keeps payload text separate from the host's context framing.
 type Context struct {
-	Plugin    string `json:"plugin"`
-	Event     string `json:"event"`
-	Kind      string `json:"kind"`
-	Text      string `json:"text"`
-	UserOptIn bool   `json:"-"` // Host-assigned import provenance, never read from hook stdout.
+	Plugin     string `json:"plugin"`
+	PluginRoot string `json:"plugin_root,omitempty"`
+	Event      string `json:"event"`
+	Kind       string `json:"kind"`
+	Text       string `json:"text"`
+	UserOptIn  bool   `json:"-"` // Host-assigned import provenance, never read from hook stdout.
 }
 
 type Result struct {
@@ -158,16 +159,37 @@ func (r Runner) Run(ctx context.Context, hooks []projectconfig.Hook, in Input) R
 				return
 			}
 			if response.SystemMessage != "" {
-				outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", response.SystemMessage, h.UserOptIn})
+				outcomes[i].context = append(outcomes[i].context, Context{
+					Plugin:     h.Plugin,
+					PluginRoot: h.PluginRoot,
+					Event:      in.Event,
+					Kind:       "systemMessage",
+					Text:       response.SystemMessage,
+					UserOptIn:  h.UserOptIn,
+				})
 			}
 			for _, s := range []string{response.AdditionalContext, response.HookSpecificOutput.AdditionalContext} {
 				if s != "" {
-					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "additionalContext", s, h.UserOptIn})
+					outcomes[i].context = append(outcomes[i].context, Context{
+						Plugin:     h.Plugin,
+						PluginRoot: h.PluginRoot,
+						Event:      in.Event,
+						Kind:       "additionalContext",
+						Text:       s,
+						UserOptIn:  h.UserOptIn,
+					})
 				}
 			}
 			for _, step := range response.InjectSteps {
 				if step.SystemMessage != nil && step.SystemMessage.SystemMessage != "" {
-					outcomes[i].context = append(outcomes[i].context, Context{h.Plugin, in.Event, "systemMessage", step.SystemMessage.SystemMessage, h.UserOptIn})
+					outcomes[i].context = append(outcomes[i].context, Context{
+						Plugin:     h.Plugin,
+						PluginRoot: h.PluginRoot,
+						Event:      in.Event,
+						Kind:       "systemMessage",
+						Text:       step.SystemMessage.SystemMessage,
+						UserOptIn:  h.UserOptIn,
+					})
 				}
 			}
 		}()

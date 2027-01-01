@@ -224,7 +224,17 @@ func (c *Client) AttachImage(dataURL string) { c.image = dataURL }
 func (c *Client) SetMemory(text string) { c.memory = text }
 
 // SetContext stages reference context without inventing a user message.
-func (c *Client) SetContext(text string) { c.context = text }
+func (c *Client) SetContext(text string) {
+	if text == "" {
+		c.context = ""
+		return
+	}
+	if c.context != "" {
+		c.context += "\n\n" + text
+		return
+	}
+	c.context = text
+}
 
 func (c *Client) SetRuntimeContext(text string) { c.runtimeContext = text }
 
@@ -322,15 +332,44 @@ func (c *Client) SeenMemoryText() []string {
 }
 
 const (
-	compactOutputKey = "kh_compact_output" // ordinary successful text, not errors, images or exact references
-	olderOutputBytes = 1024
+	compactOutputKey     = "kh_compact_output" // ordinary successful text, not errors, images or exact references
+	olderOutputBytes     = 1024
+	compactInputMinBytes = 64 * 1024 // avoid busting prompt cache on small histories
 )
+
+func approxValueBytes(v any) int {
+	switch x := v.(type) {
+	case string:
+		return len(x)
+	case []map[string]any:
+		total := 0
+		for _, item := range x {
+			total += approxValueBytes(item)
+		}
+		return total
+	case []any:
+		total := 0
+		for _, item := range x {
+			total += approxValueBytes(item)
+		}
+		return total
+	case map[string]any:
+		total := 0
+		for k, val := range x {
+			total += len(k) + approxValueBytes(val)
+		}
+		return total
+	default:
+		return 0
+	}
+}
 
 // Project leaner history without mutating the checkpoint or archive. Keep
 // complete recent context for follow-ups, preserve ordering and call IDs, and
 // never infer that legacy results (which lack a trust marker) are safe to clip.
 func (c *Client) wireInput() []map[string]any {
 	input := append([]map[string]any(nil), c.input...)
+	shouldClip := c.toolChoice == "none" || approxValueBytes(c.input) > compactInputMinBytes
 	messages := 0
 	for i := len(input) - 1; i >= 0; i-- {
 		item := input[i]
@@ -345,7 +384,7 @@ func (c *Client) wireInput() []map[string]any {
 		input[i] = maps.Clone(item)
 		delete(input[i], memoryOriginKey)
 		delete(input[i], compactOutputKey)
-		if item[compactOutputKey] == true && messages >= 2 {
+		if shouldClip && item[compactOutputKey] == true && messages >= 2 {
 			if text, ok := item["output"].(string); ok && item["type"] == "function_call_output" {
 				input[i]["output"] = provider.ClipToolOutput(text, olderOutputBytes)
 			}
@@ -360,12 +399,13 @@ func (c *Client) wireInput() []map[string]any {
 
 // Older saved sessions may carry a retired "map" field; it is ignored on load.
 type codexState struct {
-	Session string           `json:"session"`
-	Input   []map[string]any `json:"input"`
+	Session        string           `json:"session"`
+	Input          []map[string]any `json:"input"`
+	PendingContext string           `json:"pending_context,omitempty"`
 }
 
 func (c *Client) Save() ([]byte, error) {
-	return json.Marshal(codexState{c.session, c.input})
+	return json.Marshal(codexState{Session: c.session, Input: c.input, PendingContext: c.context})
 }
 
 // Load restores the session history; rules come from today's config (one
@@ -382,7 +422,7 @@ func (c *Client) Load(b []byte) error {
 			delete(item, memoryOriginKey)
 		}
 	}
-	c.session, c.input, c.runtimeContext = s.Session, s.Input, ""
+	c.session, c.input, c.context, c.runtimeContext = s.Session, s.Input, s.PendingContext, ""
 	return nil
 }
 

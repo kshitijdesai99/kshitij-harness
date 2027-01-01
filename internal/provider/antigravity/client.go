@@ -32,6 +32,7 @@ type savedState struct {
 	Model          string         `json:"model,omitempty"`
 	Effort         string         `json:"effort,omitempty"`
 	History        []historyEntry `json:"history,omitempty"`
+	PendingContext string         `json:"pending_context,omitempty"`
 }
 
 // Client bridges kh's Provider interface to the signed-in local `agy` CLI
@@ -85,7 +86,17 @@ func Login(ctx context.Context) error {
 
 func (c *Client) SetEventObserver(observe func(provider.Event) error) { c.observe = observe }
 func (c *Client) SetMemory(text string)                               { c.memory = text }
-func (c *Client) SetContext(text string)                              { c.context = text }
+func (c *Client) SetContext(text string) {
+	if text == "" {
+		c.context = ""
+		return
+	}
+	if c.context != "" {
+		c.context += "\n\n" + text
+		return
+	}
+	c.context = text
+}
 func (c *Client) SetRuntimeContext(text string)                       { c.runtimeContext = text }
 func (c *Client) DeferWebSearch()                                     {}
 func (c *Client) EnableWebSearch() error                              { return nil }
@@ -129,6 +140,7 @@ func (c *Client) Save() ([]byte, error) {
 		Model:          c.model,
 		Effort:         c.effort,
 		History:        c.history,
+		PendingContext: c.context,
 	})
 }
 
@@ -145,6 +157,8 @@ func (c *Client) Load(b []byte) error {
 		c.effort = s.Effort
 	}
 	c.history = s.History
+	c.context = s.PendingContext
+	c.runtimeContext = ""
 	return nil
 }
 
