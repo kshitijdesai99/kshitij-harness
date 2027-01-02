@@ -18,7 +18,7 @@ The edit gate coordinates calls within one process, not independent agents shari
 | 2026-10-01 | Added rooted access and same-open-file writes to prevent path redirection. | `60e2bd1` |
 | 2026-10-04 | Serialized edit handling within each process. | `c8de1bf` |
 | 2026-10-16 | Extended pinned access to approved outside folders. | `09b6775` |
-| 2026-10-31 | Removed folder approvals while retaining pinned-file integrity checks. | Current change |
+| 2026-10-31 | Removed folder approvals while retaining pinned-file integrity checks. | `cb61b31` |
 
 ## Inspect
 

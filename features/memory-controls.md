@@ -20,7 +20,7 @@ kh memory remember repo instruction safety "Keep stored scripts inert." --import
 kh memory remember repo fact deadline "Review ends at the agreed time." --expires 2026-12-01T17:00:00Z
 ```
 
-`remember` accepts `--importance normal|critical` and `--expires RFC3339|none` before or after positional arguments. Omitted flags preserve an existing topic's tier and expiry; `--importance normal` demotes it, and `--expires none` clears its expiry explicitly. Dates require an explicit timezone; kh never guesses a relative date. Use `--` before literal positional content beginning with `--`. Importance is retrieval metadata, not higher instruction authority. Expiry stops routine recall at that time without deleting history. Get/history and compact note output show tier, expiry, and expired state; an empty legacy tier is labeled unclassified. Automatic classification and freshness are described in [learning and summaries](learning-queue.md).
+`remember` accepts `--importance normal|critical` and `--expires RFC3339|none` before or after positional arguments. Omitted flags preserve an existing topic's tier and expiry; `--importance normal` demotes it, and `--expires none` clears its expiry explicitly. Dates require an explicit timezone; kh never guesses a relative date. Use `--` before literal positional content beginning with `--`. Importance is retrieval metadata, not higher instruction authority. Expiry stops routine recall at that time without deleting history. Get/history and compact note output show tier, expiry, and expired state; an empty legacy tier is labeled unclassified. In the [Web UI](web-ui.md), `summary` and `reference` cards hide the importance toggle. Automatic classification and freshness are described in [learning and summaries](learning-queue.md).
 
 ## Evolution
 
@@ -31,6 +31,7 @@ kh memory remember repo fact deadline "Review ends at the agreed time." --expire
 | 2026-10-05 | Made background hooks the only memory writers. | `8ab0023` |
 | 2026-10-16 | Expanded scoped provenance inspection, ordering, and time filters. | `46c225b` |
 | 2026-10-23 | Added on-demand reference loading. | `f802b27` |
+| 2027-01-02 | Hid the importance toggle on `summary` and `reference` cards in the Web UI Memory view. | `b2ceb4a` |
 
 ## Inspect
 

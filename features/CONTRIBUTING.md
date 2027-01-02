@@ -7,6 +7,7 @@ Keep one home for each capability's usage, limitations, evidence, and history. T
 | Location | Owns |
 |---|---|
 | Root `README.md` | Purpose, setup, quick start, links |
+| Root `SETUP.md` | First-time installation, provider login, and update workflow |
 | Root `AGENTS.md` | Agent reading order and links to repository guidance |
 | `features/README.md` | Feature names, introduction dates, short evolution signposts |
 | Individual feature pages | Purpose, current usage/defaults/limits, evidence, dated history |

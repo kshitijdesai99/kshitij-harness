@@ -15,7 +15,7 @@ Use `edit` for exact-match replacements, new files, or ordered multi-file batche
 | 2026-09-28 | Introduced exact-match replacements and new-file creation. | `84d64c8` |
 | 2026-10-04 | Added ordered, prevalidated multi-file edit batches. | `c8de1bf` |
 | 2026-10-16 | Integrated process-lifetime approval for outside-folder edits. | `09b6775` |
-| 2026-10-31 | Removed folder approval and confinement while preserving batch validation and pinned-file writes. | Current change |
+| 2026-10-31 | Removed folder approval and confinement while preserving batch validation and pinned-file writes. | `cb61b31` |
 
 ## Inspect
 

@@ -28,7 +28,7 @@ Shared guides include [architecture](architecture.md), [development](development
 | [Chat and headless modes](chat-modes.md) | 2026-09-28 | Interactive default and explicit `-p` mode |
 | [Steering and stopping](steering.md) | 2026-09-28 | Reply interruption and safer cleanup |
 | [Input composition and history](input.md) | 2026-10-01 | Multiline drafts, isolated peer delivery, safe draft redraw |
-| [Model and effort settings](model-settings.md) | 2026-09-28 | Persistent settings across chats |
+| [Model and effort settings](model-settings.md) | 2026-09-28 | Persistent settings across chats, `/provider [id]`, and multi-provider switching |
 | [Help](help.md) | 2026-09-28 | Contextual, tool-less one-off help |
 
 ## Sessions and branches
@@ -63,7 +63,7 @@ Shared guides include [architecture](architecture.md), [development](development
 
 | Feature | Introduced | What followed |
 |---|---|---|
-| [Keyword recall](keyword-recall.md) | 2026-09-29 | Bounded critical-first hierarchy, fresh synopsis, contextual matching |
+| [Keyword recall](keyword-recall.md) | 2026-09-29 | Bounded critical-first hierarchy, Summary + Top-N Others recall, and cross-provider deduplication |
 | [Hybrid retrieval](hybrid-retrieval.md) | 2026-10-16 | Unified 8-bit ONNX Harrier/GTE [runtime](hybrid-runtime.md) and applicability scoring |
 | [Retrieval diagnostics](retrieval-diagnostics.md) | 2026-10-23 | Candidate scores, rejection and fallback details |
 | [Procedure learning](procedure-learning.md) | 2026-10-23 | No later changes at baseline |
@@ -93,7 +93,7 @@ Shared guides include [architecture](architecture.md), [development](development
 
 | Feature | Introduced | What followed |
 |---|---|---|
-| [Provider state and boundaries](provider-state.md) | 2026-09-28 | Codex and Antigravity checkpoints, conversation events and provider switching |
+| [Provider state and boundaries](provider-state.md) | 2026-09-28 | `ProviderModule` registry, Codex, Antigravity, and OpenRouter checkpoints, conversation events, and provider switching |
 | [Authentication and connection recovery](connection-recovery.md) | 2026-09-28 | Retry/idle handling and expired-token recovery |
 | [Rebuild and updates](startup-rebuild.md) | 2026-10-04 | Automatic rebuild/re-exec at startup |
 | [Managed hybrid runtime](hybrid-runtime.md) | 2026-10-23 | Unified ONNX `/embed` and `/rerank` helper, sequential single-session loading, and revision fencing |

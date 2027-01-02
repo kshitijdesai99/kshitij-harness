@@ -36,8 +36,8 @@ The flow follows [chat wiring](../cmd/kh/chat.go), [queue and extraction](../int
 | 2026-10-05 | Removed model-tool saving so automatic writes go through reported hooks. | `8ab0023` |
 | 2026-10-16 | Moved query hooks into the runner for steering/queued messages; supplied context and timestamps, and excluded canceled completion hooks. | `46c225b` |
 | 2026-10-23 | Fenced peer-coordinated completion evidence and added procedure extraction. | `23e7a86` |
-| 2026-11-22 | Made background provider work opt-in while keeping foreground recall and explicit saves/corrections. | Working tree |
-| 2027-01-01 | Added a format correction on retry and separate failure categories for note extraction so private replies stay out of notices. | Working tree |
+| 2026-11-22 | Made background provider work opt-in while keeping foreground recall and explicit saves/corrections. | `d6d4139` |
+| 2027-01-01 | Added a format correction on retry and separate failure categories for note extraction so private replies stay out of notices. | `2924c9d` |
 
 ## Inspect
 

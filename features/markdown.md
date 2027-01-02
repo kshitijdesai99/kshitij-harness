@@ -18,7 +18,7 @@ Final assistant replies have two display columns of left padding and reserve two
 | 2026-10-16 | Distinguished commentary and turn statistics visually. | `efde4fb` |
 | 2026-10-16 | Unified tool progress presentation. | `7cf70cf` |
 | 2026-10-29 | Counted hyphen breakpoint widths to prevent spurious one-word rows during Markdown wrapping. | `a6799ed` |
-| 2026-11-06 | Selected two-column left/right final-reply padding with width-aware wrapping for live replies and replay. | This commit |
+| 2026-11-06 | Selected two-column left/right final-reply padding with width-aware wrapping for live replies and replay. | `03f5ba2` |
 
 ## Presentation decision
 

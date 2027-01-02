@@ -57,10 +57,10 @@ Exact process identity is supported on **macOS and Linux**: macOS combines PID, 
 | 2026-10-16 | Added session-scoped outside-folder grants, not inherited by workers. | `09b6775` |
 | 2026-10-17 | Unified automatic command and folder approvals under inherited auto policy. | `79f1ce2` |
 | 2026-10-23 | Made interactive chats and auto approval the defaults. | `bf2c75d` |
-| 2026-10-31 | Removed directory grants and filesystem confinement; command approval remains inherited. | Current change |
-| 2026-10-31 | Added mutable descendant roles and one shared live-agent budget including the root. | Current change |
-| 2026-11-01 | Clarified execution handoff on manager promotion and retained orchestration when workers finish or capacity is full. | Current change |
-| 2026-11-05 | Added opt-in task-fresh idle reuse, configurable retirement, and process/generation-fenced task leases. | Current change |
+| 2026-10-31 | Removed directory grants and filesystem confinement; command approval remains inherited. | `cb61b31` |
+| 2026-10-31 | Added mutable descendant roles and one shared live-agent budget including the root. | `cdb4dfe` |
+| 2026-11-01 | Clarified execution handoff on manager promotion and retained orchestration when workers finish or capacity is full. | `27d6179` |
+| 2026-11-05 | Added opt-in task-fresh idle reuse, configurable retirement, and process/generation-fenced task leases. | `334a149` |
 
 ## Inspect
 

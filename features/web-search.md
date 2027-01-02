@@ -27,7 +27,7 @@ The CLI uses `provider.OnDemandWebSearch` with `DeferWebSearch` and `EnableWebSe
 | 2026-09-28 | Enabled Codex server-side search by default via configuration. | `e192d21` |
 | 2026-09-28 | Displayed open-page and find-text actions in live output and replay, not just search queries. | `1bcbeb9` |
 | 2026-09-29 | Updated agent guidance to prefer built-in search over curl. | `2660dc3` |
-| 2026-11-03 | Deferred hosted schemas in the CLI until explicit activation, preserving historical-call validation and tool-less compaction. | Current change |
+| 2026-11-03 | Deferred hosted schemas in the CLI until explicit activation, preserving historical-call validation and tool-less compaction. | `876ae1e` |
 
 ## Inspect
 

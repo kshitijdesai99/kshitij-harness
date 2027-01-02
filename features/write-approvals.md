@@ -27,7 +27,7 @@ Automatic command approval is **on by default**. `--auto=false` enables prompts 
 | 2026-10-16 | Added process-lifetime outside-folder grants. | `09b6775` |
 | 2026-10-17 | Added automatic write grants, then unified command/folder policy under auto. | `77639f2`, `79f1ce2` |
 | 2026-10-23 | Made automatic approval the default. | `bf2c75d` |
-| 2026-10-31 | Removed folder grants and filesystem confinement; retained command auto policy. | Current change |
+| 2026-10-31 | Removed folder grants and filesystem confinement; retained command auto policy. | `cb61b31` |
 
 ## Inspect
 

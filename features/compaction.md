@@ -23,9 +23,9 @@ Compaction summarizes a private copy with `tool_choice: "none"`, validates that 
 |---|---|---|
 | 2026-10-04 | Added `/compact`, provider summarization, and cancellation/failure coverage. | `c8de1bf` |
 | 2026-10-17 | Hardened tool-less compaction, feedback, and persistence handling. | `77639f2` |
-| 2026-11-02 | Keep the append-only interaction archive independent of compacted JSON state and exclude synthetic summary traffic. | Working tree (uncommitted) |
-| 2026-11-22 | Excerpt older ordinary tool text in requests, including explicit `/compact`, without changing saved state. | Working tree |
-| 2027-01-01 | Gate automatic older tool clipping on > 64 KiB wire input (always active for `/compact`) to avoid busting prompt cache on small histories. | Current change |
+| 2026-11-02 | Keep the append-only interaction archive independent of compacted JSON state and exclude synthetic summary traffic. | `7617897` |
+| 2026-11-22 | Excerpt older ordinary tool text in requests, including explicit `/compact`, without changing saved state. | `d6d4139` |
+| 2027-01-01 | Gate automatic older tool clipping on > 64 KiB wire input (always active for `/compact`) to avoid busting prompt cache on small histories. | `4c20ded` |
 
 ## Inspect
 

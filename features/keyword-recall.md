@@ -44,10 +44,10 @@ The diagram follows [chat wiring](../cmd/kh/chat.go), [recall ordering](../inter
 | 2026-10-16 | Added broader knowledge selection, a total context budget, and recall for actual steering/queued messages. | `46c225b` |
 | 2026-10-23 | Added compact procedure hints and explicit reference matching. | `f802b27` |
 | 2026-10-23 | Improved applicability selection, then skipped unnecessary topic retrieval. | `24e64b7`, `13e26fd` |
-| 2026-11-02 | Reduced the default automatic memory budget to 500 estimated tokens without changing explicit configuration or recall/learning timing. | Current change |
+| 2026-11-02 | Reduced the default automatic memory budget to 500 estimated tokens without changing explicit configuration or recall/learning timing. | `876ae1e` |
 | 2026-11-10 | Appended the short runtime memory invariant even with a saved custom system prompt for fresh and resumed chats and assigned workers. | `ab99d71` |
-| 2026-11-22 | Reduced the automatic default to 300 estimated tokens; retained explicit values and whole-reference admission. | Working tree |
-| 2027-01-02 | Added simplified Summary + Top-N Others recall (`memory_max_notes`, default 5), automatic summary rewrite on `summary_max_tokens` change, and cross-provider `SeenMemoryText()` deduplication (`openrouter`, `antigravity`). | Working tree |
+| 2026-11-22 | Reduced the automatic default to 300 estimated tokens; retained explicit values and whole-reference admission. | `d6d4139` |
+| 2027-01-02 | Added simplified Summary + Top-N Others recall (`memory_max_notes`, default 5), automatic summary rewrite on `summary_max_tokens` change, and cross-provider `SeenMemoryText()` deduplication (`openrouter`, `antigravity`). | `319a5ad` |
 
 ## Inspect
 

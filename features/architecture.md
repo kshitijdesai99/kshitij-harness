@@ -57,7 +57,7 @@ The [provider contract](../internal/provider/provider.go) owns protocol state, s
 
 [OpenRouter](../internal/provider/openrouter/client.go) implements an OpenAI-compatible Chat Completions SSE client, fetches its `/models` catalog, authenticates via `OPENROUTER_API_KEY` (or a `0600` key file at `~/.kh/openrouter.key`), and omits `OnDemandWebSearch`. Interactive chats support `/provider [id]` to change the default provider for new sessions, and the [Web UI](web-ui.md) supports live model catalog discovery and in-place provider switching. Background learning hooks route through `memory_provider` when configured, falling back to `MemoryModel` prefix inference when unset.
 
-[Provider state](provider-state.md) defines failed-step cleanup. [Saved sessions](saved-sessions.md) persist conversations; [steering](steering.md) controls active turns; [compaction](compaction.md) summarizes working context.
+[Provider state](provider-state.md) defines failed-step cleanup. [Saved sessions](saved-sessions.md) persist conversations; [steering](steering.md) controls active turns; [compaction](compaction.md) summarizes working context. See the [provider ecosystem diagram](../diagrams/provider-ecosystem.svg) for workspace-local discovery, opt-in user-home imports, and hook trust boundaries.
 
 ## Presentation and context
 

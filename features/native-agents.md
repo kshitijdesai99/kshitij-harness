@@ -45,7 +45,7 @@ The normal workflow leaves `workflow` empty. The explicit `push_verified` workfl
 
 ![Human directs the root manager; a promoted child can spawn recursively. Agents share a registry and budget, not full histories.](../diagrams/agent-coordination.svg)
 
-[Coordination SVG](../diagrams/agent-coordination.svg): solid arrows show direction or spawn, not completion; dashed arrows show messages; dotted lines show shared registry access. Ownership is a tree, but messaging, discovery and inspection are ecosystem-wide. Share compact conclusions and evidence deliberately; private conversation histories are not the coordination protocol. Shared files and memory are not security isolation.
+[Coordination SVG](../diagrams/agent-coordination.svg): solid arrows show direction or spawn, not completion; dashed arrows show messages; dotted lines show shared registry access. Ownership is a tree, but messaging, discovery and inspection are ecosystem-wide. Share compact conclusions and evidence deliberately; private conversation histories are not the coordination protocol. Shared files and memory are not security isolation. See the [Web UI and headless workers diagram](../diagrams/webui-and-headless-workers.svg) for tmux-free Unix-socket worker transport, `~/.kh/ecosystem.db` leases, and per-worker logs.
 
 ## Human as CEO, main agent as manager
 
@@ -88,13 +88,13 @@ The harness provides tools and visibility; the agent remains responsible for cho
 | 2026-10-04 | Added the native `agents` tool and coordinator implementation. | `c8de1bf` |
 | 2026-10-16 | Excluded worker/peer prompts from user-facing memory learning. | `46c225b` |
 | 2026-10-25 | Added isolated peer transport and live receiver checks instead of simulated typing into the human draft. | `dee1c86` |
-| 2026-10-31 | Added recursive roles, a shared registry/capacity budget, ecosystem discovery, safe inspection and stop controls. | Current change |
-| 2026-11-01 | Made manager execution delegation explicit for roots and promoted descendants, with universal role-conditional instructions and a native promotion reminder. | Current change |
-| 2026-11-03 | Extended manager delegation to substantial investigation and source/document exploration; prefer compact worker evidence over duplicate broad reads while retaining initial scoping and targeted verification. | Current change |
-| 2026-11-05 | Added bounded versioned handoffs, explicit fresh-task assignment and opt-in compatible idle-worker reuse without parent history or automatic memory copying. | Current change |
-| 2026-11-06 | Added bounded direct-child result publications and a live parent-terminal observer, without transcript sharing, historical replay or automatic model-context injection. | Current change |
-| 2026-11-06 | Paired each visible result with its immutable original task through a presentation-only API, keeping coordination APIs conclusion-only. | Current change |
-| 2026-12-09 | Defined manager and worker responsibilities and reused their runtime guidance on promotion and demotion. | Working tree |
+| 2026-10-31 | Added recursive roles, a shared registry/capacity budget, ecosystem discovery, safe inspection and stop controls. | `cdb4dfe` |
+| 2026-11-01 | Made manager execution delegation explicit for roots and promoted descendants, with universal role-conditional instructions and a native promotion reminder. | `27d6179` |
+| 2026-11-03 | Extended manager delegation to substantial investigation and source/document exploration; prefer compact worker evidence over duplicate broad reads while retaining initial scoping and targeted verification. | `f881e7a` |
+| 2026-11-05 | Added bounded versioned handoffs, explicit fresh-task assignment and opt-in compatible idle-worker reuse without parent history or automatic memory copying. | `334a149` |
+| 2026-11-06 | Added bounded direct-child result publications and a live parent-terminal observer, without transcript sharing, historical replay or automatic model-context injection. | `d0142bf` |
+| 2026-11-06 | Paired each visible result with its immutable original task through a presentation-only API, keeping coordination APIs conclusion-only. | `6d3f8c2` |
+| 2026-12-09 | Defined manager and worker responsibilities and reused their runtime guidance on promotion and demotion. | `b81ef13` |
 | 2026-12-22 | Added tmux-free headless worker transport, first-class non-blocking `delegate` tool, reactive Web UI manager wakeup with nested worker sessions, root headless peer receiver, and streamlined worker runtime guidance (skipping redundant auto-rebuilds, empty workspace probes, and completion `agents send` calls). | `cc1bfbc` |
 
 ## Inspect

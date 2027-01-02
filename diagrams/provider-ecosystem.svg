@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="840" viewBox="0 0 1400 840" role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Provider ecosystem and trust boundaries</title>
+  <desc id="description">Workspace-local discovery skips home ancestors and loads inert reference data. The ProviderModule registry covers openai, agy, openrouter, and asset-only local scanners. User-home imports are strictly opt-in. Enabled project hooks and codex-home hooks require kh plugins trust, while opted-in provider plugins receive auto-trust. Inert reference data stays separate from bounded hook execution.</desc>
+  <rect width="1400" height="840" fill="#f8fafc"/>
+  <text x="60" y="58" font-size="32" font-weight="700" fill="#0f172a">Provider ecosystem and trust boundaries</text>
+  <text x="60" y="92" font-size="19" fill="#475569">Workspace discovery is local by default. User-home imports are opt-in; execution requires explicit trust.</text>
+
+  <!-- Primary inert data flow (blue). -->
+  <g fill="none" stroke="#2563eb" stroke-width="3">
+    <path d="M410 215 H928"/>
+    <path d="M410 658 H478"/>
+    <path d="M850 658 H1372 V225 H1352"/>
+  </g>
+  <g fill="#2563eb">
+    <polygon points="940,215 927,208 927,222"/>
+    <polygon points="490,658 477,651 477,665"/>
+    <polygon points="1340,225 1353,218 1353,232"/>
+  </g>
+
+  <!-- Hook trust gate arrows (dashed amber). -->
+  <g fill="none" stroke="#d97706" stroke-width="3" stroke-dasharray="8 6">
+    <path d="M235 285 V432 H478"/>
+    <path d="M670 580 V517"/>
+  </g>
+  <g fill="#d97706">
+    <polygon points="490,432 477,425 477,439"/>
+    <polygon points="670,505 663,518 677,518"/>
+  </g>
+
+  <!-- Trusted execution arrow (purple). -->
+  <line x1="850" y1="432" x2="928" y2="432" stroke="#7c3aed" stroke-width="3"/>
+  <polygon points="940,432 927,425 927,439" fill="#7c3aed"/>
+
+  <!-- Arrow labels. -->
+  <text x="545" y="200" font-size="18" fill="#2563eb">rules · skills · plugins (inert)</text>
+  <text x="252" y="418" font-size="18" fill="#b45309">enabled project hooks</text>
+  <text x="686" y="550" font-size="18" fill="#b45309">opted-in hooks</text>
+  <text x="862" y="418" font-size="18" fill="#7c3aed">trusted</text>
+  <text x="955" y="644" font-size="18" fill="#2563eb">opted-in skills · rules · plugins</text>
+
+  <!-- Nodes (6 total). -->
+  <g fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5">
+    <rect x="60" y="145" width="350" height="140" rx="14"/>
+    <rect x="60" y="580" width="350" height="155" rx="14"/>
+  </g>
+  <rect x="490" y="580" width="360" height="155" rx="14" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+  <rect x="490" y="360" width="360" height="145" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+  <rect x="940" y="145" width="400" height="160" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+  <rect x="940" y="360" width="400" height="165" rx="14" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+
+  <g font-size="22" font-weight="700" fill="#0f172a">
+    <text x="80" y="187">Workspace-local discovery</text>
+    <text x="80" y="622">ProviderModule registry</text>
+    <text x="510" y="622">Opt-in user-home imports</text>
+    <text x="510" y="402">Explicit trust boundary</text>
+    <text x="960" y="187">Inert reference data</text>
+    <text x="960" y="402">Bounded hook execution</text>
+  </g>
+  <g font-size="18" fill="#334155">
+    <text x="80" y="220">SkipHomeAncestors boundary</text>
+    <text x="80" y="248">CLAUDE.md · AGENTS.md · .agents</text>
+    <text x="80" y="274">.claude · .codex/skills · plugins</text>
+
+    <text x="80" y="655">openai · agy · openrouter</text>
+    <text x="80" y="685">local (asset-only, no models)</text>
+    <text x="80" y="715">Read-only home scanners</text>
+
+    <text x="510" y="655">Unchecked by default in config</text>
+    <text x="510" y="685">providers.&lt;id&gt;.imports</text>
+    <text x="510" y="715">skills · plugins · hooks · rules · mcp</text>
+
+    <text x="510" y="435">Project / codex-home: kh plugins trust</text>
+    <text x="510" y="465">Opted-in provider plugins: auto-trust</text>
+    <text x="510" y="492">MCP servers: separate startup trust</text>
+
+    <text x="960" y="222">Startup rules + lazy catalog</text>
+    <text x="960" y="252">project_capability &amp; slash skills</text>
+    <text x="960" y="282">No execution or approval bypass</text>
+
+    <text x="960" y="436">SessionStart · UserPromptSubmit</text>
+    <text x="960" y="466">PreToolUse · Stop · SessionEnd</text>
+    <text x="960" y="496">5s default / 30s max · 64 KiB cap</text>
+  </g>
+
+  <text x="60" y="782" font-size="17" fill="#475569">Project hook output remains untrusted reference data; opted-in user-home plugin hook output is framed as personal guidance.</text>
+  <text x="60" y="814" font-size="17" fill="#475569">Loading skills, commands, rules, or scripts never executes code or bypasses command approvals.</text>
+</svg>

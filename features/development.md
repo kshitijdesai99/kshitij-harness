@@ -17,7 +17,7 @@ go test ./...
 
 Use targeted package tests during development, then broader checks appropriate to the change. Apply `gofmt` to changed Go files and inspect `git diff --check`. Documentation-only changes need link, anchor, and factual checks; do not imply application tests ran if they did not.
 
-All `*_test.go` files belong in existing `test/` subpackages, not production package roots. Test public behavior rather than exposing internals only for tests.
+All `internal/*` packages keep all tests in `test/` subpackages, while `cmd/kh/` keeps black-box CLI tests in `cmd/kh/test/` and white-box `package main` unit tests in `cmd/kh/*_test.go`. Test public behavior rather than exposing internals only for tests.
 
 CLI fixtures must provide explicit non-terminal stdin, such as `strings.NewReader("")`, and set `KH_AUTO_REBUILD=0` unless testing rebuild behavior. See [mode fixtures](../cmd/kh/test/mode_test.go) and [rebuild tests](../cmd/kh/test/rebuild_test.go).
 

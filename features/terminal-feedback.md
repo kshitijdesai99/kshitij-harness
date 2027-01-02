@@ -41,11 +41,11 @@ On normal shutdown, kh restores the activity label's unsuffixed name and attempt
 | 2026-10-16 | Styled commentary and turn statistics separately. | `efde4fb` |
 | 2026-10-16 | Unified tool and peer-message styling. | `7cf70cf` |
 | 2026-10-16 | Made chat URLs clickable. | `cf2024c` |
-| 2026-10-31 | Added idle-refreshing pane/tab suffixes counting all live descendants, excluding self, then role labels (`N - M`/`N - W`) for every ecosystem pane including leaf workers. | Current change |
-| 2026-11-05 | Added a full, bold-cyan assigned-task startup banner for descendants, before model/tool work, without pinning or duplicate query output. | Current change |
-| 2026-11-06 | Subdued routine harness output and added distinct worker-result blocks while preserving reply, input and diagnostic styling. | Current change |
-| 2026-11-06 | Restored routine harness output to muted gray, superseding its yellow selection while retaining amber/brown for worker results and peer messages. | Current change |
-| 2026-11-06 | Superseded cyan queries/assigned-task banners with blue human queries (live and replay) and bold-green assignments; paired original Task + Result output. | Current change |
+| 2026-10-31 | Added idle-refreshing pane/tab suffixes counting all live descendants, excluding self, then role labels (`N - M`/`N - W`) for every ecosystem pane including leaf workers. | `5b1ee0e` |
+| 2026-11-05 | Added a full, bold-cyan assigned-task startup banner for descendants, before model/tool work, without pinning or duplicate query output. | `bc301f1` |
+| 2026-11-06 | Subdued routine harness output and added distinct worker-result blocks while preserving reply, input and diagnostic styling. | `d0142bf` |
+| 2026-11-06 | Restored routine harness output to muted gray, superseding its yellow selection while retaining amber/brown for worker results and peer messages. | `8d7cfc1` |
+| 2026-11-06 | Superseded cyan queries/assigned-task banners with blue human queries (live and replay) and bold-green assignments; paired original Task + Result output. | `6d3f8c2` |
 
 ## Inspect
 

@@ -4,7 +4,7 @@ kh is a coding agent harness built in Go. You can use it in the terminal or a lo
 
 The main agent can assign independent tasks to background workers while you continue the conversation. For example, one worker can investigate a failing test while another reviews a related change. You can inspect each worker’s session in the browser and ask the main agent to verify the results.
 
-kh supports OpenAI Codex and Google Antigravity. You can switch providers between turns in the [Web UI](features/web-ui.md), inspect and generate [images](features/images.md), and recall relevant project knowledge across sessions.
+kh supports OpenAI Codex, Google Antigravity, and OpenRouter. You can switch providers between turns in the [Web UI](features/web-ui.md), inspect and generate [images](features/images.md), and recall relevant project knowledge across sessions.
 
 ![kh Web UI with nested worker delegation and inline image rendering](web-ui.jpg)
 
@@ -12,12 +12,15 @@ kh supports OpenAI Codex and Google Antigravity. You can switch providers betwee
 
 ## Setup
 
-Build kh from the repository root with Go 1.24 or later on Unix with `/bin/bash`. Install tmux only if you want workers in separate terminal panes. For Google Antigravity, install the `agy` command-line tool first.
+See [SETUP.md](SETUP.md) for full first-time installation, `PATH` setup, prerequisites, and configuration.
+
+Quick start on Unix (`/bin/bash`) with Go 1.25 or later:
 
 ```bash
 go build -o kh ./cmd/kh
 ./kh login codex                 # ChatGPT/Codex login; no API key
 ./kh login antigravity           # optional: Google Antigravity (`agy`) login
+./kh login openrouter            # optional: OpenRouter API key (or set OPENROUTER_API_KEY)
 ```
 
 ## Use
@@ -36,7 +39,7 @@ Run `./kh --help` for command-line options or `/help` in chat. You can [redirect
 
 ## Updates
 
-New sessions rebuild kh from local source. Open chats keep their current build. See [rebuild and updates](features/startup-rebuild.md) for requirements, controls, and restart instructions, and [dated release notes](release-notes/) for changes.
+Pull the latest commits in your checkout. New sessions rebuild kh automatically from local source, `kh ui` reloads when a new binary lands, and open terminal chats keep their current build until restarted. See [SETUP.md](SETUP.md#5-receiving-updates), [startup rebuild](features/startup-rebuild.md), and [dated release notes](release-notes/).
 
 ## Configuration and safety
 

@@ -28,6 +28,10 @@ A workspace hook can use `Stop` to merge changes that the assistant staged durin
 
 ## Plugin hooks
 
+![Provider ecosystem and trust boundaries: explicit trust gate separates inert reference data from bounded hook execution](../diagrams/provider-ecosystem.svg)
+
+[Provider ecosystem SVG](../diagrams/provider-ecosystem.svg): project and personal Codex hooks require `kh plugins trust`, opted-in provider plugins receive fingerprinted auto-trust, and reference data stays inert.
+
 Plugin hooks implement a generic, bounded compatibility subset. Ordinary inert project plugin references load by default; executable hook discovery requires explicit `enabledPlugins` enablement. Neither project discovery nor project enablement authorizes execution, and project hook execution requires separate explicit plugin trust. An explicitly opted-in provider plugin from [user-home imports](project-configuration.md#user-home-provider-imports) receives its fingerprinted grant automatically on startup, and its hook output is handled as personal guidance. Project plugin trust applies only to executable code; Markdown text and project hook output remain reference data.
 
 Hooks default to `hooks/hooks.json`. The manifest's `hooks` field can specify an inline hook map, a `./relative.json` path, or an array of such paths confined to the bundle. Files can wrap event maps in `{"hooks": {...}}`; each event contains matcher groups with a `hooks` array of `type: "command"` declarations. A `command` without `args` runs via `/bin/sh -c`; `command` with `args`, or a nonempty `argv` array, runs directly. Optional `env`, `timeout` in seconds, and `requiresNode` are supported. Unknown command fields, unsupported events, and unsafe paths are diagnosed and skipped.
@@ -82,7 +86,7 @@ Markdown commands and skills remain inert references without shell expansion, in
 | 2026-11-07 | Added explicitly enabled and separately trusted plugin command hooks, kh-only Claude projection namespace, and generic on-demand skill flow. | `b88255b`, `6b1e1de`, `27fb874` |
 | 2026-12-09 | Removed legacy `~/.kh/plugin-transcripts` copy on reopen and recorder-specific guidance. | `b81ef13` |
 | 2027-01-01 | Added double-gated personal Codex hooks (`codex-home`), opted-in user-home plugin hook execution with auto-trust, personal provenance framing, and hook deduplication. | `2924c9d`, `60c7554`, `c4cc52c`, `1a0c184`, `4c20ded` |
-| 2027-01-02 | Attached bounded firing-plugin skill paths (`skills`, up to 32 entries, once per `plugin_root` per batch) to lifecycle hook envelopes (`SessionStart`, `UserPromptSubmit`, `Stop`). | pending |
+| 2027-01-02 | Attached bounded firing-plugin skill paths (`skills`, up to 32 entries, once per `plugin_root` per batch) to lifecycle hook envelopes (`SessionStart`, `UserPromptSubmit`, `Stop`). | `7064cc0` |
 
 ## Inspect
 

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="820" viewBox="0 0 1400 820" role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Browser use isolation and origin boundary</title>
+  <desc id="description">Parent manager delegates browser tasks to an isolated WorkflowBrowser worker that only has browser and sandboxed view_image tools. Native Go CDP controls Chromium or Brave in a shared persistent profile or ephemeral sandbox. External origins require parent tools.Approver approval and fail closed when absent. The host emits verified BROWSER_HOST_FACTS directly to the parent.</desc>
+  <rect width="1400" height="820" fill="#f8fafc"/>
+  <text x="60" y="58" font-size="32" font-weight="700" fill="#0f172a">Browser use isolation and origin boundary</text>
+  <text x="60" y="90" font-size="19" fill="#475569">Isolated worker with no shell or edit tools · Parent approves external origins · Host verifies facts</text>
+
+  <!-- Delegation & CDP action arrows (blue). -->
+  <g fill="none" stroke="#2563eb" stroke-width="3">
+    <path d="M220 330 V458"/>
+    <path d="M420 555 H498"/>
+    <path d="M850 555 H928"/>
+  </g>
+  <g fill="#2563eb">
+    <polygon points="220,470 213,457 227,457"/>
+    <polygon points="510,555 497,548 497,562"/>
+    <polygon points="940,555 927,548 927,562"/>
+  </g>
+
+  <!-- Origin guardrail arrows (dashed amber). -->
+  <g fill="none" stroke="#d97706" stroke-width="3" stroke-dasharray="8 6">
+    <path d="M655 470 V349"/>
+    <path d="M470 250 H392"/>
+  </g>
+  <g fill="#d97706">
+    <polygon points="655,337 648,350 662,350"/>
+    <polygon points="380,250 393,243 393,257"/>
+  </g>
+
+  <!-- Host-verified facts arrows (green). -->
+  <g fill="none" stroke="#059669" stroke-width="3">
+    <path d="M800 470 V395 H1140 V342"/>
+    <path d="M1140 175 V134 H220 V163"/>
+  </g>
+  <g fill="#059669">
+    <polygon points="1140,330 1133,343 1147,343"/>
+    <polygon points="220,175 213,162 227,162"/>
+  </g>
+
+  <!-- Arrow labels. -->
+  <text x="235" y="406" font-size="18" fill="#2563eb">delegate task</text>
+  <text x="434" y="540" font-size="18" fill="#2563eb">actions</text>
+  <text x="874" y="540" font-size="18" fill="#2563eb">CDP</text>
+  <text x="670" y="406" font-size="18" fill="#b45309">check origin</text>
+  <text x="392" y="236" font-size="18" fill="#b45309">approve</text>
+  <text x="900" y="382" font-size="18" fill="#047857">emit host facts</text>
+  <rect x="570" y="114" width="210" height="28" fill="#f8fafc"/>
+  <text x="580" y="135" font-size="18" fill="#047857">host-verified outcome</text>
+
+  <!-- Nodes (6 total). -->
+  <g fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5">
+    <rect x="60" y="175" width="320" height="155" rx="14"/>
+    <rect x="510" y="470" width="340" height="170" rx="14"/>
+  </g>
+  <rect x="470" y="175" width="370" height="162" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+  <rect x="940" y="175" width="400" height="155" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+  <rect x="60" y="470" width="360" height="170" rx="14" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+  <rect x="940" y="445" width="400" height="215" rx="14" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+
+  <g font-size="22" font-weight="700" fill="#0f172a">
+    <text x="80" y="217">Parent manager</text>
+    <text x="490" y="217">Origin guardrail</text>
+    <text x="960" y="217">BROWSER_HOST_FACTS</text>
+    <text x="80" y="512">WorkflowBrowser worker</text>
+    <text x="530" y="512">Go CDP (chromedp)</text>
+    <text x="960" y="487">Profile &amp; sandbox</text>
+  </g>
+  <g font-size="18" fill="#334155">
+    <text x="80" y="252">Delegates browser task</text>
+    <text x="80" y="282">Owns tools.Approver</text>
+    <text x="80" y="312">Verifies worker claims</text>
+
+    <text x="490" y="248">Loopback origins auto-allow</text>
+    <text x="490" y="274">External: parent tools.Approver</text>
+    <text x="490" y="300">Auto policy auto-approves</text>
+    <text x="490" y="324">No approver: fail closed</text>
+
+    <text x="960" y="252">Host-verified system message</text>
+    <text x="960" y="282">Visited origins + latest screenshot</text>
+    <text x="960" y="312">Worker self-report is untrusted</text>
+
+    <text x="80" y="544">Tools: browser + view_image only</text>
+    <text x="80" y="572">No bash, edit, or workspace access</text>
+    <text x="80" y="600">Confined to its sandbox dir</text>
+    <text x="80" y="628">Pauses if origin is unapproved</text>
+
+    <text x="530" y="546">Native Chromium / Brave CDP</text>
+    <text x="530" y="576">Checks origin before navigate</text>
+    <text x="530" y="606">KH_BROWSER_CDP_URL attach</text>
+
+    <text x="960" y="520">Visible: ~/.kh/browser-profile/</text>
+    <text x="960" y="548">shared window · new tab · cdp.json</text>
+    <text x="960" y="578">Headless: ephemeral browser</text>
+    <text x="960" y="608">Files: ~/.kh/browser-sandbox/&lt;id&gt;/</text>
+    <text x="960" y="636">isolated screenshots &amp; uploads</text>
+  </g>
+
+  <text x="60" y="732" font-size="17" fill="#475569">Visible mode reuses one persistent browser window and detaches the tab on close so logins remain intact.</text>
+  <text x="60" y="766" font-size="17" fill="#475569">KH_BROWSER_HEADLESS=1 runs an isolated ephemeral browser; KH_BROWSER_BIN overrides the Chromium/Brave binary.</text>
+</svg>

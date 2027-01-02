@@ -16,6 +16,10 @@ Project content acts as inert reference data and grants no execution authority o
 
 ## User-home provider imports
 
+![Provider ecosystem and trust boundaries: workspace-local discovery, opt-in user-home imports, explicit trust gate, and inert reference data vs bounded hook execution](../diagrams/provider-ecosystem.svg)
+
+[Provider ecosystem SVG](../diagrams/provider-ecosystem.svg): workspace discovery stays local by default, user-home imports require explicit opt-in per provider module, and hook execution requires separate trust.
+
 User-home assets remain unchecked by default and load only when explicitly opted into `providers.<id>.imports` in `~/.kh/config.json` (or under **Settings -> Providers & Imports** in the [Web UI](web-ui.md)) while `providers.<id>.enabled` is active (`true` when unset). Read-only scanners discover available items per provider module:
 
 - **`openai` (alias `codex`):** `~/.codex/skills/<name>/SKILL.md`, `~/.codex/AGENTS.md`, `~/.codex/rules/*.md`, `~/.codex/plugins/cache/` bundles, `~/.codex/hooks.json` (`codex-home`), and `~/.codex/mcp.json` or `~/.codex/.mcp.json` (plus `config.toml` servers).

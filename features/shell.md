@@ -24,9 +24,9 @@ Success requires a subsequent `ls-remote` check confirming that the remote branc
 | 2026-09-28 | Moved timeout and output limits into configuration. | `4f09a5a` |
 | 2026-09-28 | Added macOS shell-write sandboxing. | `83bb8cd` |
 | 2026-10-16 | Added declared outside-folder writes and process-lifetime folder approvals. | `09b6775` |
-| 2026-10-31 | Removed filesystem confinement and folder grants; retained command approval. | Current change |
-| 2026-11-05 | Added explicit verified-state delegation for a checked, committed, single-branch Git push and remote confirmation. | Current change |
-| 2026-11-22 | Preserved failed-command diagnostics and explicit exact capture within the existing command cap. | Working tree |
+| 2026-10-31 | Removed filesystem confinement and folder grants; retained command approval. | `cb61b31` |
+| 2026-11-05 | Added explicit verified-state delegation for a checked, committed, single-branch Git push and remote confirmation. | `334a149` |
+| 2026-11-22 | Preserved failed-command diagnostics and explicit exact capture within the existing command cap. | `d6d4139` |
 
 ## Inspect
 

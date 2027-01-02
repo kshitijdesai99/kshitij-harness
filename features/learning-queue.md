@@ -30,6 +30,7 @@ See the [learning flow](learning-hooks.md#learning-flow) for enqueue events, ful
 | 2026-10-16 | Expanded selective extraction with discussion context and event timestamps. | `46c225b` |
 | 2026-10-17 | Added guarded memory-update decisions to prevent weak or unsupported replacements. | `77639f2` |
 | 2026-10-23 | Added eligible procedure extraction to completion jobs. | `23e7a86` |
+| 2027-01-02 | Added automatic asynchronous repository summary rewrite when `summary_max_tokens` changes. | `319a5ad` |
 
 ## Inspect
 

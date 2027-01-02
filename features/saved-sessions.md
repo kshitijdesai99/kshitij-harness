@@ -61,8 +61,8 @@ Save writes provider history; resume starts a new process, while tmux attachment
 | 2026-09-28 | Added earlier-chat replay and session listing. | `3e21914` |
 | 2026-10-01 | Made saved state provider-owned; added atomic saves and ID validation. | `60e2bd1` |
 | 2026-10-04 | Improved session previews. | `b0e6dc2` |
-| 2026-10-30 | List all saved chats with persisted main/subagent identity and unknown legacy labels. | Working tree (uncommitted) |
-| 2026-11-02 | Add a private append-only JSONL conversation archive alongside resumable JSON snapshots; keep replay, forks and compaction separate. | Working tree (uncommitted) |
+| 2026-10-30 | List all saved chats with persisted main/subagent identity and unknown legacy labels. | `06c3ffc` |
+| 2026-11-02 | Add a private append-only JSONL conversation archive alongside resumable JSON snapshots; keep replay, forks and compaction separate. | `7617897` |
 
 ## Inspect
 

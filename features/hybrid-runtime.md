@@ -22,7 +22,7 @@ The runtime authenticates helper revisions across both `/embed` and `/rerank`. S
 | 2026-10-23 | Bounded reranker contention and request timeouts. | `d49942b` |
 | 2026-10-23 | Fixed hybrid worker bursts. | `5581835` |
 | 2026-10-23 | Fenced helper revisions and authenticated upgrades. | `13e26fd` |
-| 2026-12-31 | Replaced the PyTorch reranker and Ollama setup with a unified ONNX helper serving `/embed` and `/rerank` under sequential single-session loading and shared revision fencing. | Working tree |
+| 2026-12-31 | Replaced the PyTorch reranker and Ollama setup with a unified ONNX helper serving `/embed` and `/rerank` under sequential single-session loading and shared revision fencing. | `eff4c90` |
 
 ## Inspect
 

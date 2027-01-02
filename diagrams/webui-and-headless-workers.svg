@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="840" viewBox="0 0 1400 840" role="img" aria-labelledby="title description" font-family="Arial, Helvetica, sans-serif">
+  <title id="title">Web UI and headless workers</title>
+  <desc id="description">Single-binary kh ui loopback HTTP and SSE server serving embedded React UI assets with build_id live reload. Security boundary enforces loopback default, same-origin mutating checks, and /api/file path confinement. With KH_HEADLESS_WORKERS=1, background workers communicate over private Unix sockets, coordinate through SQLite ecosystem.db, and write logs under ~/.kh/workers.</desc>
+  <rect width="1400" height="840" fill="#f8fafc"/>
+  <text x="60" y="58" font-size="32" font-weight="700" fill="#0f172a">Web UI and headless workers</text>
+  <text x="60" y="92" font-size="19" fill="#475569">Single-binary loopback server with embedded React UI and tmux-free Unix-socket workers</text>
+
+  <!-- HTTP & SSE arrows (blue). -->
+  <g fill="none" stroke="#2563eb" stroke-width="3">
+    <path d="M380 212 H448"/>
+    <path d="M800 212 H878"/>
+  </g>
+  <g fill="#2563eb">
+    <polygon points="460,212 447,205 447,219"/>
+    <polygon points="890,212 877,205 877,219"/>
+  </g>
+  <g fill="none" stroke="#2563eb" stroke-width="3" stroke-dasharray="8 6">
+    <path d="M890 272 H812"/>
+    <path d="M460 272 H392"/>
+  </g>
+  <g fill="#2563eb">
+    <polygon points="800,272 813,265 813,279"/>
+    <polygon points="380,272 393,265 393,279"/>
+  </g>
+
+  <!-- Worker transport arrows (purple). -->
+  <line x1="1030" y1="335" x2="1030" y2="448" stroke="#7c3aed" stroke-width="3"/>
+  <polygon points="1030,460 1023,447 1037,447" fill="#7c3aed"/>
+  <line x1="1205" y1="460" x2="1205" y2="347" stroke="#7c3aed" stroke-width="3" stroke-dasharray="8 6"/>
+  <polygon points="1205,335 1198,348 1212,348" fill="#7c3aed"/>
+
+  <!-- Shared SQLite registry arrows (green). -->
+  <g fill="none" stroke="#059669" stroke-width="3">
+    <path d="M890 318 H845 V512 H812"/>
+    <path d="M890 568 H812"/>
+  </g>
+  <g fill="#059669">
+    <polygon points="800,512 813,505 813,519"/>
+    <polygon points="800,568 813,561 813,575"/>
+  </g>
+
+  <!-- Worker log output arrow (dashed slate). -->
+  <polyline points="1115,632 1115,686 220,686 220,627" fill="none" stroke="#64748b" stroke-width="3" stroke-dasharray="8 6"/>
+  <polygon points="220,615 213,628 227,628" fill="#64748b"/>
+
+  <!-- Arrow labels. -->
+  <text x="394" y="198" font-size="18" fill="#2563eb">HTTP</text>
+  <text x="816" y="198" font-size="18" fill="#2563eb">API</text>
+  <text x="394" y="298" font-size="18" fill="#2563eb">SSE</text>
+  <text x="812" y="298" font-size="18" fill="#2563eb">events</text>
+  <text x="875" y="402" font-size="18" fill="#7c3aed">spawn / delegate</text>
+  <text x="1220" y="402" font-size="18" fill="#7c3aed">socket wakeup</text>
+  <text x="818" y="554" font-size="18" fill="#047857">leases</text>
+  <text x="580" y="668" font-size="18" fill="#475569">append worker output</text>
+
+  <!-- Nodes (6 total). -->
+  <g fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5">
+    <rect x="60" y="155" width="320" height="165" rx="14"/>
+    <rect x="890" y="155" width="450" height="180" rx="14"/>
+  </g>
+  <rect x="460" y="155" width="340" height="165" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+  <rect x="890" y="460" width="450" height="172" rx="14" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+  <rect x="460" y="460" width="340" height="155" rx="14" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+  <rect x="60" y="460" width="320" height="155" rx="14" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+
+  <g font-size="22" font-weight="700" fill="#0f172a">
+    <text x="80" y="197">Browser (React UI)</text>
+    <text x="480" y="197">Security boundary</text>
+    <text x="910" y="197">kh ui server</text>
+    <text x="910" y="502">Headless workers</text>
+    <text x="480" y="502">Shared registry (SQLite)</text>
+    <text x="80" y="502">Worker logs</text>
+  </g>
+  <g font-size="18" fill="#334155">
+    <text x="80" y="232">Embedded via //go:embed</text>
+    <text x="80" y="262">Live SSE state updates</text>
+    <text x="80" y="292">build_id triggers auto-reload</text>
+
+    <text x="480" y="230">Loopback 127.0.0.1 default</text>
+    <text x="480" y="256">Same-origin mutating checks</text>
+    <text x="480" y="282">/api/file: workspace + /tmp</text>
+    <text x="480" y="308">Rejects .env and .env.*</text>
+
+    <text x="910" y="230">Single binary · HTTP/SSE</text>
+    <text x="910" y="258">Binary watch (kqueue / inotify)</text>
+    <text x="910" y="286">Idle exec restart on rebuild</text>
+    <text x="910" y="314">Sets KH_HEADLESS_WORKERS=1</text>
+
+    <text x="910" y="535">Background child processes</text>
+    <text x="910" y="563">Unix socket per agent:</text>
+    <text x="910" y="589">/tmp/kh-w-&lt;uid&gt;-&lt;hash&gt;.sock</text>
+    <text x="910" y="615">KH_AUTO_REBUILD=0 default</text>
+
+    <text x="480" y="536">~/.kh/ecosystem.db</text>
+    <text x="480" y="566">Shared capacity &amp; leases</text>
+    <text x="480" y="596">Direct-child result feed</text>
+
+    <text x="80" y="536">~/.kh/workers/&lt;id&gt;.log</text>
+    <text x="80" y="566">Per-worker output logs</text>
+    <text x="80" y="596">No tmux panes required</text>
+  </g>
+
+  <text x="60" y="756" font-size="17" fill="#475569">POST /api/providers/{id}/key is write-only (0600 key files); keys are omitted from GET responses.</text>
+  <text x="60" y="790" font-size="17" fill="#475569">Set KH_UI_AUTO_RELOAD=0 to disable binary-watch restarts. Workers report completion via final response.</text>
+</svg>

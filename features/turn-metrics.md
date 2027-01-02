@@ -29,10 +29,10 @@ The goal for [verified-state Git push](shell.md#verified-git-push) is roughly te
 | 2026-09-28 | Corrected TTFT timing. | `b1d3055` |
 | 2026-09-28 | Added context used/limit reporting. | `8ad92f0` |
 | 2026-10-16 | Gave statistics distinct visual styling. | `efde4fb` |
-| 2026-11-03 | Distinguished the fresh-session baseline target and controlled hosted-schema comparison from actual CLI turn usage. | Current change |
-| 2026-11-05 | Added assignment phase timing metadata separate from provider turn statistics. | Current change |
-| 2026-11-22 | Distinguished local attempts, provider-reported usage coverage, fresh/cached input, and latest measured context. | Working tree |
-| 2026-11-22 | Moved the optional Codex context-window catalog lookup off the foreground turn path. | Working tree |
+| 2026-11-03 | Distinguished the fresh-session baseline target and controlled hosted-schema comparison from actual CLI turn usage. | `876ae1e` |
+| 2026-11-05 | Added assignment phase timing metadata separate from provider turn statistics. | `334a149` |
+| 2026-11-22 | Distinguished local attempts, provider-reported usage coverage, fresh/cached input, and latest measured context. | `d6d4139` |
+| 2026-11-22 | Moved the optional Codex context-window catalog lookup off the foreground turn path. | `34fa328` |
 
 ## Inspect
 

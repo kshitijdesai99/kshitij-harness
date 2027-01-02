@@ -25,7 +25,7 @@ See the [retrieval flow](keyword-recall.md#retrieval-flow) for the required-reca
 | 2026-10-23 | Bounded local contention/timeouts and corrected worker bursts. | `d49942b`, `5581835` |
 | 2026-10-23 | Improved applicability filtering and exposed retrieval diagnostics. | `24e64b7` |
 | 2026-10-23 | Fenced helper revisions and avoided unnecessary retrieval. | `13e26fd` |
-| 2026-12-31 | Switched managed hybrid mode to 8-bit ONNX Harrier embeddings and GTE reranking through the unified local ONNX helper, removing Ollama and PyTorch. | Working tree |
+| 2026-12-31 | Switched managed hybrid mode to 8-bit ONNX Harrier embeddings and GTE reranking through the unified local ONNX helper, removing Ollama and PyTorch. | `eff4c90` |
 
 ## Inspect
 
