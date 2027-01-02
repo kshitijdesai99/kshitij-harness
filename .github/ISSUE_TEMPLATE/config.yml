@@ -3,3 +3,6 @@ contact_links:
   - name: Report a security vulnerability
     url: https://github.com/kshitijdesai99/kshitij-harness/security/advisories/new
     about: Privately report security vulnerabilities through GitHub Security Advisories.
+  - name: GitHub Discussions
+    url: https://github.com/kshitijdesai99/kshitij-harness/discussions
+    about: Ask questions, share ideas, and discuss kh with the community.
