@@ -23,8 +23,9 @@ import (
 )
 
 type historyEntry struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
+	Role   string `json:"role"`
+	Text   string `json:"text"`
+	Memory bool   `json:"kh_memory,omitempty"`
 }
 
 type savedState struct {
@@ -86,6 +87,17 @@ func Login(ctx context.Context) error {
 
 func (c *Client) SetEventObserver(observe func(provider.Event) error) { c.observe = observe }
 func (c *Client) SetMemory(text string)                               { c.memory = text }
+
+// SeenMemoryText returns host-injected memory message bodies from active history.
+func (c *Client) SeenMemoryText() []string {
+	var texts []string
+	for _, entry := range c.history {
+		if entry.Memory && entry.Role == "user" && strings.HasPrefix(entry.Text, provider.MemoryHeader+"\n") {
+			texts = append(texts, entry.Text)
+		}
+	}
+	return texts
+}
 func (c *Client) SetContext(text string) {
 	if text == "" {
 		c.context = ""
@@ -97,9 +109,9 @@ func (c *Client) SetContext(text string) {
 	}
 	c.context = text
 }
-func (c *Client) SetRuntimeContext(text string)                       { c.runtimeContext = text }
-func (c *Client) DeferWebSearch()                                     {}
-func (c *Client) EnableWebSearch() error                              { return nil }
+func (c *Client) SetRuntimeContext(text string) { c.runtimeContext = text }
+func (c *Client) DeferWebSearch()               {}
+func (c *Client) EnableWebSearch() error        { return nil }
 
 func (c *Client) Use(model, effort string) (string, string) {
 	if model != "" {
@@ -167,6 +179,10 @@ func (c *Client) Replay(out provider.Output) {
 		return
 	}
 	for _, entry := range c.history {
+		if entry.Memory {
+			out.Action(fmt.Sprintf("[memory: %d notes]", strings.Count(entry.Text, "\n[memory ")))
+			continue
+		}
 		switch entry.Role {
 		case "user":
 			out.Query(entry.Text)
@@ -190,6 +206,9 @@ func (c *Client) Compact(ctx context.Context) error {
 	}
 	var transcript strings.Builder
 	for _, entry := range c.history {
+		if entry.Memory {
+			continue
+		}
 		if entry.Role == "user" {
 			transcript.WriteString("User:\n")
 		} else {
@@ -265,8 +284,9 @@ func (c *Client) Step(ctx context.Context, user string, _ []provider.Result) ([]
 		parts = append(parts, c.context)
 		c.context = ""
 	}
-	if c.memory != "" {
-		parts = append(parts, c.memory)
+	mem := c.memory
+	if mem != "" {
+		parts = append(parts, mem)
 		c.memory = ""
 	}
 	if user != "" {
@@ -493,6 +513,9 @@ func (c *Client) Step(ctx context.Context, user string, _ []provider.Result) ([]
 	reply := strings.TrimRight(replyBuf.String(), "\n")
 	c.stats.Completed++
 	c.lastStepReply = reply
+	if mem != "" {
+		c.history = append(c.history, historyEntry{Role: "user", Text: mem, Memory: true})
+	}
 	if user != "" {
 		c.history = append(c.history, historyEntry{Role: "user", Text: user})
 	}

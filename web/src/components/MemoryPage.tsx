@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Brain,
   Check,
@@ -21,6 +21,7 @@ import {
   saveConfig,
   setMemoryImportance,
 } from '../api'
+import { tokenizeMemoryTrace } from '../memoryTrace'
 import type { MemoryNoteView, MemoryOverviewPayload } from '../types'
 import type { SettingsSection } from './SettingsPage'
 
@@ -60,12 +61,32 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
   const [newImportance, setNewImportance] = useState<'normal' | 'critical'>('normal')
   const [submitting, setSubmitting] = useState(false)
   const [confirmForgetKey, setConfirmForgetKey] = useState<string | null>(null)
+  const [notesById, setNotesById] = useState<Record<number, MemoryNoteView>>({})
+  const [pendingJumpId, setPendingJumpId] = useState<number | null>(null)
+  const [highlightedId, setHighlightedId] = useState<number | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await fetchMemory({ scope, kind, q: query })
+      const [res, repoAll, globalAll] = await Promise.all([
+        fetchMemory({ scope, kind, q: query }),
+        scope === 'repo' && !kind && !query
+          ? Promise.resolve(null)
+          : fetchMemory({ scope: 'repo', kind: '', q: '' }).catch(() => null),
+        scope === 'global' && !kind && !query
+          ? Promise.resolve(null)
+          : fetchMemory({ scope: 'global', kind: '', q: '' }).catch(() => null),
+      ])
       setData(res)
+      const nextIndex: Record<number, MemoryNoteView> = {}
+      const repoList =
+        repoAll?.notes ?? (scope === 'repo' && !kind && !query ? res.notes : [])
+      const globalList =
+        globalAll?.notes ?? (scope === 'global' && !kind && !query ? res.notes : [])
+      for (const n of repoList) nextIndex[n.id] = n
+      for (const n of globalList) nextIndex[n.id] = n
+      for (const n of res.notes) nextIndex[n.id] = n
+      setNotesById(nextIndex)
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -77,6 +98,53 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
     const t = window.setTimeout(() => void load(), query ? 180 : 0)
     return () => window.clearTimeout(t)
   }, [load, query])
+
+  useEffect(() => {
+    if (highlightedId === null) return
+    const t = window.setTimeout(() => setHighlightedId(null), 2200)
+    return () => window.clearTimeout(t)
+  }, [highlightedId])
+
+  useEffect(() => {
+    if (pendingJumpId === null || !data?.notes.some((n) => n.id === pendingJumpId)) {
+      return
+    }
+    const el = document.getElementById(`memory-note-${pendingJumpId}`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setHighlightedId(pendingJumpId)
+      setPendingJumpId(null)
+    }
+  }, [data, pendingJumpId])
+
+  const traceTokens = useMemo(
+    () => tokenizeMemoryTrace(data?.last_diagnostic ?? ''),
+    [data?.last_diagnostic],
+  )
+
+  const handleJumpToNote = (id: number) => {
+    if (data?.notes.some((n) => n.id === id)) {
+      const el = document.getElementById(`memory-note-${id}`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        setHighlightedId(id)
+        return
+      }
+    }
+    const target = notesById[id]
+    if (!target) return
+    const targetScope: 'repo' | 'global' = target.repo === 'global' ? 'global' : 'repo'
+    setPendingJumpId(id)
+    if (scope !== targetScope) {
+      setScope(targetScope)
+    }
+    if (kind !== '' && kind !== target.kind) {
+      setKind('')
+    }
+    if (query !== '') {
+      setQuery('')
+    }
+  }
 
   const toggleHybrid = async () => {
     if (!data) return
@@ -210,7 +278,8 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
                 : 'Keyword Recall'}
             </div>
             <div className="stat-sub">
-              Budget: {data?.memory_budget_bytes ?? 0} bytes · Last recalled:{' '}
+              Top {data?.memory_max_notes ?? 5} notes · Summary max{' '}
+              {data?.summary_max_tokens ?? 2500} tokens · Last recalled:{' '}
               {data?.last_recalled_bytes ?? 0} bytes
             </div>
           </div>
@@ -240,7 +309,7 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
                 className="text-link-btn"
                 onClick={() => onOpenSettings('learning')}
               >
-                Change learning model &amp; summary budget →
+                Change learning model →
               </button>
             </div>
           </div>
@@ -270,7 +339,30 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
 
         {data?.last_diagnostic && (
           <div className="diagnostic-banner">
-            <strong>Last recall trace:</strong> <span>{data.last_diagnostic}</span>
+            <strong>Last recall trace:</strong>{' '}
+            <span>
+              {traceTokens.map((tok, idx) => {
+                if (tok.type === 'text') {
+                  return <span key={idx}>{tok.text}</span>
+                }
+                const target = notesById[tok.id]
+                const tooltip = target
+                  ? `#${target.id} · ${target.key} (${target.kind})`
+                  : `#${tok.id} (not in active notes)`
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="trace-note-link"
+                    title={tooltip}
+                    disabled={!target}
+                    onClick={() => handleJumpToNote(tok.id)}
+                  >
+                    {tok.text}
+                  </button>
+                )
+              })}
+            </span>
           </div>
         )}
 
@@ -421,8 +513,13 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
               const forgetId = `${n.repo}:${n.key}`
               const confirming = confirmForgetKey === forgetId
               return (
-                <article key={n.id} className="memory-note-card">
+                <article
+                  key={n.id}
+                  id={`memory-note-${n.id}`}
+                  className={`memory-note-card ${highlightedId === n.id ? 'memory-note-highlight' : ''}`}
+                >
                   <div className="memory-note-top">
+                    <span className="memory-note-id">#{n.id}</span>
                     <span className="memory-note-key">{n.key}</span>
                     <span className="worker-badge">{n.kind}</span>
                     <span className="worker-badge">{n.source}</span>

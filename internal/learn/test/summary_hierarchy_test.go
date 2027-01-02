@@ -141,3 +141,59 @@ func TestSummaryConcurrentCloseAndStaleRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryPromptIncludesBudgetAndRebuildSummaryForcesRewrite(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	if _, _, err := s.Add(ctx, memory.Note{Repo: repo, Kind: "fact", Key: "stack", Text: "Go backend with React frontend.", Source: "you"}, memory.Any); err != nil {
+		t.Fatal(err)
+	}
+
+	var firstSystem string
+	l1 := learn.New(s, repo, "owner", model(&calls{}, func(system, prompt string) string {
+		firstSystem = system
+		return `{"overview":"` + strings.Repeat("long-summary ", 40) + `","keys":["stack"]}`
+	}), 800)
+	l1.Close(5 * time.Second)
+	if !strings.Contains(firstSystem, "Target limit: at most 200 tokens (~800 characters).") {
+		t.Fatalf("summary system prompt missing target budget: %s", firstSystem)
+	}
+	firstSum, ok, err := s.Summary(ctx, repo)
+	if err != nil || !ok {
+		t.Fatalf("expected initial summary: %+v %v", firstSum, err)
+	}
+
+	// Rebuilding with a smaller summaryChars limit while SourceRevision is unchanged
+	// must force a rewrite and invoke onDone.
+	var secondSystem string
+	var rebuildCalls int
+	doneCh := make(chan struct{})
+	l2 := learn.New(s, repo, "owner", model(&calls{}, func(system, prompt string) string {
+		rebuildCalls++
+		secondSystem = system
+		return `{"overview":"` + strings.Repeat("compact ", 30) + `","keys":["stack"]}`
+	}), 120)
+	l2.RebuildSummary(func() {
+		close(doneCh)
+	})
+	select {
+	case <-doneCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RebuildSummary did not invoke onDone")
+	}
+	l2.Close(5 * time.Second)
+
+	if rebuildCalls != 1 {
+		t.Fatalf("expected exactly 1 forced rebuild call (initial summarize should skip on matching revision), got %d", rebuildCalls)
+	}
+	if !strings.Contains(secondSystem, "Target limit: at most 30 tokens (~120 characters).") {
+		t.Fatalf("rebuild prompt missing updated budget: %s", secondSystem)
+	}
+	updatedSum, ok, err := s.Summary(ctx, repo)
+	if err != nil || !ok {
+		t.Fatalf("expected rewritten summary: %+v %v", updatedSum, err)
+	}
+	if updatedSum.ID == firstSum.ID || len(updatedSum.Text) > 120 || !strings.Contains(updatedSum.Text, "compact") {
+		t.Fatalf("summary was not rewritten to fit 120 chars: old=%+v new=%+v", firstSum, updatedSum)
+	}
+}

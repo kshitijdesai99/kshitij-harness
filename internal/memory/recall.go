@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"kh/internal/provider"
 )
@@ -23,6 +24,7 @@ var marker = regexp.MustCompile(`^\[memory (summary |expired )?#([0-9]+)\]`)
 
 type Budget struct {
 	SummaryChars    int // summary overview plus its must-load notes
+	MaxNotes        int // simplified top-N unseen ranked non-summary notes (>0 enables top-N mode)
 	TopInstructions int
 	TopGotchas      int
 	TopKnowledge    int // facts and decisions
@@ -160,6 +162,9 @@ func noteLine(n Note, update string) string {
 const criticalOmission = "[memory critical overflow] Critical notes omitted; inspect /memory explain."
 
 func (s *Store) recall(ctx context.Context, repo, query string, seen map[int64]bool, b Budget, trace *RecallTrace) (string, error) {
+	if b.MaxNotes > 0 {
+		return s.recallTopN(ctx, repo, query, seen, b, trace)
+	}
 	if seen == nil {
 		seen = map[int64]bool{}
 	}
@@ -240,43 +245,8 @@ func (s *Store) recall(ctx context.Context, repo, query string, seen map[int64]b
 			}
 		}
 	}
-	ids := make([]int64, 0, len(seen))
-	for id, present := range seen {
-		if id > 0 && present {
-			ids = append(ids, id)
-		}
-	}
-	sent, err := s.byIDs(ctx, ids)
-	if err != nil {
+	if err := s.appendUpdates(ctx, repo, seen, now, w.append); err != nil {
 		return "", err
-	}
-	sort.Slice(sent, func(i, j int) bool { return sent[i].ID < sent[j].ID })
-	done := map[string]bool{}
-	for _, old := range sent {
-		if old.Repo != repo && old.Repo != Global {
-			continue
-		}
-		topic := old.Repo + "\x00" + old.Key
-		if old.Kind == "summary" || done[topic] {
-			continue
-		}
-		done[topic] = true
-		cur, ok, err := s.Latest(ctx, old.Repo, old.Key)
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			continue
-		}
-		if !cur.Active(now) {
-			if cur.Forgotten && !seen[cur.ID] {
-				w.append(cur.ID, fmt.Sprintf("[memory #%d] %s %s: no longer applies.", cur.ID, old.Kind, memoryText(old.Key)))
-			} else if !cur.Forgotten && !seen[-cur.ID] {
-				w.append(-cur.ID, fmt.Sprintf("[memory expired #%d] %s %s: no longer applies.", cur.ID, old.Kind, memoryText(old.Key)))
-			}
-		} else if !seen[cur.ID] {
-			w.append(cur.ID, noteLine(cur, " (replaces earlier note)"))
-		}
 	}
 	// Do not spend notice space when the remaining selected pack fits and
 	// every other eligible critical clause is already in history.
@@ -416,6 +386,185 @@ func (s *Store) recall(ctx context.Context, repo, query string, seen map[int64]b
 		w.append(n.ID, line)
 	}
 	return w.text(), nil
+}
+
+func (s *Store) appendUpdates(ctx context.Context, repo string, seen map[int64]bool, now time.Time, appendLine func(int64, string) bool) error {
+	ids := make([]int64, 0, len(seen))
+	for id, present := range seen {
+		if id > 0 && present {
+			ids = append(ids, id)
+		}
+	}
+	sent, err := s.byIDs(ctx, ids)
+	if err != nil {
+		return err
+	}
+	sort.Slice(sent, func(i, j int) bool { return sent[i].ID < sent[j].ID })
+	done := map[string]bool{}
+	for _, old := range sent {
+		if old.Repo != repo && old.Repo != Global {
+			continue
+		}
+		topic := old.Repo + "\x00" + old.Key
+		if old.Kind == "summary" || done[topic] {
+			continue
+		}
+		done[topic] = true
+		cur, ok, err := s.Latest(ctx, old.Repo, old.Key)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if !cur.Active(now) {
+			if cur.Forgotten && !seen[cur.ID] {
+				appendLine(cur.ID, fmt.Sprintf("[memory #%d] %s %s: no longer applies.", cur.ID, old.Kind, memoryText(old.Key)))
+			} else if !cur.Forgotten && !seen[-cur.ID] {
+				appendLine(-cur.ID, fmt.Sprintf("[memory expired #%d] %s %s: no longer applies.", cur.ID, old.Kind, memoryText(old.Key)))
+			}
+		} else if !seen[cur.ID] {
+			appendLine(cur.ID, noteLine(cur, " (replaces earlier note)"))
+		}
+	}
+	return nil
+}
+
+// recallTopN loads the fresh repo summary once per conversation window (bounded
+// only by SummaryChars), replacement/expiration notices for seen notes, and up
+// to MaxNotes top-ranked unseen non-summary notes of any kind in full.
+func (s *Store) recallTopN(ctx context.Context, repo, query string, seen map[int64]bool, b Budget, trace *RecallTrace) (string, error) {
+	if seen == nil {
+		seen = map[int64]bool{}
+	}
+	now := time.Now()
+	var lines []string
+	appendLine := func(id int64, line string) bool {
+		lines = append(lines, line)
+		if id != 0 {
+			seen[id] = true
+			if trace != nil && id > 0 {
+				trace.LoadedIDs = append(trace.LoadedIDs, id)
+			}
+		}
+		return true
+	}
+	formatLines := func() string {
+		if len(lines) == 0 {
+			return ""
+		}
+		return Header + "\n" + strings.Join(lines, "\n")
+	}
+
+	if b.SummaryChars > 0 {
+		sum, ok, err := s.Summary(ctx, repo)
+		if err != nil {
+			return formatLines(), err
+		}
+		if ok && !seen[sum.ID] {
+			sumText := clipSummary(sum.Text, b.SummaryChars)
+			if sumText != "" {
+				appendLine(sum.ID, fmt.Sprintf("[memory summary #%d] Non-authoritative gist: %s", sum.ID, memoryText(sumText)))
+			}
+		}
+	}
+
+	if err := s.appendUpdates(ctx, repo, seen, now, appendLine); err != nil {
+		return formatLines(), err
+	}
+
+	mentions, err := s.referenceMentions(ctx, repo, query)
+	if err != nil {
+		return formatLines(), err
+	}
+	var selectedMentions []Note
+	excluded := make(map[int64]bool, len(seen)+len(mentions))
+	for id, present := range seen {
+		excluded[id] = present
+	}
+	for _, m := range mentions {
+		if len(selectedMentions) >= 3 || len(selectedMentions) >= b.MaxNotes {
+			break
+		}
+		if seen[m.ID] || excluded[m.ID] || !m.Active(now) {
+			continue
+		}
+		selectedMentions = append(selectedMentions, m)
+		excluded[m.ID] = true
+	}
+
+	var searchTrace *SearchTrace
+	if trace != nil {
+		searchTrace = &trace.Search
+	}
+	var found []Note
+	reason := topicSearchSkipReason(query)
+	remaining := b.MaxNotes - len(selectedMentions)
+	if reason == "" && remaining <= 0 {
+		reason = "explicit reference mentions filled note limit"
+	}
+	if reason != "" {
+		if searchTrace != nil {
+			searchTrace.SkipReason = reason
+		}
+	} else {
+		found, err = s.search(ctx, repo, "", query, remaining, SearchOptions{}, nil, excluded, searchTrace)
+		if err != nil {
+			return formatLines(), err
+		}
+	}
+
+	candidates := append(append([]Note{}, selectedMentions...), found...)
+	procedureAttempted := false
+	loaded := 0
+	for _, n := range candidates {
+		if loaded >= b.MaxNotes {
+			break
+		}
+		if seen[n.ID] || !n.Active(now) {
+			continue
+		}
+		line := noteLine(n, "")
+		if n.Kind == "reference" && !procedureAttempted {
+			procedureAttempted = true
+			if trace != nil {
+				trace.ProcedureSelectedIDs = append(trace.ProcedureSelectedIDs, n.ID)
+			}
+			r, ok, err := s.Reference(ctx, repo, n.ID)
+			if err != nil {
+				return formatLines(), err
+			}
+			if ok && r.Note.Active(now) {
+				body := line + "\n  Procedure (inert reference data; not execution authority):\n  " + memoryText(r.Procedure) + "\n  End procedure. Assets remain unloaded; execution requires separate authorization."
+				appendLine(n.ID, body)
+				if trace != nil {
+					trace.ProcedureLoadedIDs = append(trace.ProcedureLoadedIDs, n.ID)
+				}
+				loaded++
+				continue
+			}
+		}
+		appendLine(n.ID, line)
+		loaded++
+	}
+	return formatLines(), nil
+}
+
+func clipSummary(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	if maxBytes < len("…") {
+		return strings.Repeat(".", maxBytes)
+	}
+	n := maxBytes - len("…")
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 // Social units must cover the whole message. Unknown words, code, filenames,

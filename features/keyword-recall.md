@@ -8,7 +8,7 @@ Introduced **2026-09-29** · commit `14dd3e6`.
 
 Keyword-only retrieval is the default and requires no model downloads. After each actual user query arrives, including steering and queued messages, and before the provider answers, recall considers repo and global memory within `memory_max_tokens` (estimated as characters/4). A bounded critical section precedes contextual matching; relevant [full database procedures](procedure-loading.md) can enter automatically when their complete content fits. [History](memory-history.md) remains available on demand. See [learning hooks](learning-hooks.md) for timing relative to saving.
 
-The default `memory_max_tokens` is **300**, down from 500 for routine [compact context](project-configuration.md#compact-context-and-tool-discovery). Explicit values in `~/.kh/config.json`, including `0`, remain unchanged. This adjusts automatic injection, not canonical storage or explicit lookup. `summary_max_tokens` remains 2,500, but automatic injection still respects the total memory budget. Nonpositive total budgets retain the legacy 16,000-character fallback; `0` does not disable recall. These are character-based estimates, not provider-token measurements.
+The default `memory_max_notes` is **5** (positive values `<= 0` normalize to `5`), and `summary_max_tokens` defaults to **2,500** (`summary_max_tokens * 4` chars). When `memory_max_notes` is active (`MaxNotes > 0` in `memory.Budget`), recall injects the active repo summary once per conversation window (at session start and after compaction) bounded only by `SummaryChars`, delivers replacement/expiration notices for previously seen notes, and runs hybrid/keyword search across all active non-summary kinds together to load up to `memory_max_notes` unseen ranked notes in full without per-kind caps or summary starvation. Seen tracking uses `SeenMemoryText()` across `codex`, `openrouter`, and `antigravity`. Legacy byte-budget fields (`memory_max_tokens`, `critical_memory_max_tokens`, `top_instructions`, `top_gotchas`, `top_knowledge`) remain supported in `~/.kh/config.json` and when `MaxNotes <= 0`. These are character-based estimates, not provider-token measurements.
 
 ### Core, critical, contextual, and history
 
@@ -42,12 +42,13 @@ The diagram follows [chat wiring](../cmd/kh/chat.go), [recall ordering](../inter
 | 2026-10-23 | Improved applicability selection, then skipped unnecessary topic retrieval. | `24e64b7`, `13e26fd` |
 | 2026-11-02 | Reduced the default automatic memory budget to 500 estimated tokens without changing explicit configuration or recall/learning timing. | Current change |
 | 2026-11-22 | Reduced the automatic default to 300 estimated tokens; retained explicit values and whole-reference admission. | Working tree |
+| 2027-01-02 | Added simplified Summary + Top-N Others recall (`memory_max_notes`, default 5), automatic summary rewrite on `summary_max_tokens` change, and cross-provider `SeenMemoryText()` deduplication (`openrouter`, `antigravity`). | Working tree |
 
 ## Inspect
 
 - Source: [recall](../internal/memory/recall.go), [keyword selection](../internal/memory/search.go), [configuration defaults and overlay](../internal/config/config.go).
 - Default/override coverage: [configuration tests](../internal/config/test/config_test.go).
-- Tests: [selection](../internal/memory/test/selection_test.go), [recall efficiency](../internal/memory/test/recall_efficiency_test.go), [reference recall](../internal/memory/test/reference_recall_test.go), [hierarchy and freshness](../internal/memory/test/hierarchy_test.go).
+- Tests: [selection](../internal/memory/test/selection_test.go), [top-N recall](../internal/memory/test/topn_recall_test.go), [recall efficiency](../internal/memory/test/recall_efficiency_test.go), [reference recall](../internal/memory/test/reference_recall_test.go), [hierarchy and freshness](../internal/memory/test/hierarchy_test.go).
 
 [Feature index](README.md)
 

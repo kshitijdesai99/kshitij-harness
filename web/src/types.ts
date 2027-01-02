@@ -213,6 +213,7 @@ export interface HarnessConfig {
   memory_provider?: string
   memory_model: string
   summary_max_tokens: number
+  memory_max_notes: number
   top_instructions: number
   top_gotchas: number
   top_knowledge: number
@@ -450,6 +451,8 @@ export interface MemoryOverviewPayload {
   hybrid_active: boolean
   learning_enabled: boolean
   learning_model: string
+  memory_max_notes?: number
+  summary_max_tokens?: number
   memory_budget_bytes: number
   last_recalled_bytes: number
   last_diagnostic?: string

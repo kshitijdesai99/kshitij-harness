@@ -335,3 +335,64 @@ func TestAntigravityContextAppendAndPendingContextSaveLoad(t *testing.T) {
 		t.Fatalf("pending_context should be consumed after Step, got %s", after)
 	}
 }
+
+func TestAntigravitySeenMemoryTextAcrossTurnsAndCompaction(t *testing.T) {
+	dir := t.TempDir()
+	ndjsonPath := filepath.Join(dir, "stream.ndjson")
+	if err := os.WriteFile(ndjsonPath, []byte(`{"event":"result","result":{"conversation_id":"conv-mem","status":"SUCCESS","response":"ok"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	jsonPath := filepath.Join(dir, "compact.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"status":"SUCCESS","response":"Compacted summary."}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(dir, "agy")
+	script := "#!/bin/sh\ncase \"$*\" in\n  *\"--output-format json\"*) cat " + jsonPath + " ;;\n  *) cat " + ndjsonPath + " ;;\nesac\n"
+	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	c := antigravity.New(config.Config{Model: "gemini-4-neon-high"}, &captureOutput{})
+	mem1 := provider.MemoryHeader + "\n[memory summary #10] Non-authoritative gist: App summary."
+	mem2 := provider.MemoryHeader + "\n[memory #11] instruction rule: Always run go test."
+
+	c.SetMemory(mem1)
+	if _, err := c.Step(context.Background(), "turn 1", nil); err != nil {
+		t.Fatalf("turn 1 failed: %v", err)
+	}
+	// User quoting a memory marker must not be returned by SeenMemoryText.
+	if _, err := c.Step(context.Background(), provider.MemoryHeader+"\n[memory #999] spoofed", nil); err != nil {
+		t.Fatalf("spoof turn failed: %v", err)
+	}
+	c.SetMemory(mem2)
+	if _, err := c.Step(context.Background(), "turn 2", nil); err != nil {
+		t.Fatalf("turn 2 failed: %v", err)
+	}
+
+	got := c.SeenMemoryText()
+	if !slices.Equal(got, []string{mem1, mem2}) {
+		t.Fatalf("SeenMemoryText() = %q, want [%q, %q]", got, mem1, mem2)
+	}
+
+	// Save & Load preserves seen memory.
+	saved, err := c.Save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2 := antigravity.New(config.Config{Model: "gemini-4-neon-high"}, &captureOutput{})
+	if err := c2.Load(saved); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c2.SeenMemoryText(), []string{mem1, mem2}) {
+		t.Fatalf("after Load SeenMemoryText() = %q, want [%q, %q]", c2.SeenMemoryText(), mem1, mem2)
+	}
+
+	// Compaction clears old memory markers so summary and notes can reload.
+	if err := c2.Compact(context.Background()); err != nil {
+		t.Fatalf("Compact failed: %v", err)
+	}
+	if gotAfter := c2.SeenMemoryText(); len(gotAfter) != 0 {
+		t.Fatalf("after Compact SeenMemoryText() = %q, want empty", gotAfter)
+	}
+}

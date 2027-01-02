@@ -109,7 +109,19 @@ func New(c config.Config, pcfg config.ProviderConfig, ts []tools.Tool, out provi
 }
 
 func (c *Client) SetEventObserver(observe func(provider.Event) error) { c.observe = observe }
-func (c *Client) SetMemory(text string)                              { c.memory = text }
+func (c *Client) SetMemory(text string)                               { c.memory = text }
+
+// SeenMemoryText returns host-injected memory message bodies directly from
+// active conversation history without serializing the full state.
+func (c *Client) SeenMemoryText() []string {
+	var texts []string
+	for _, m := range c.messages {
+		if m.Memory && m.Role == "user" && strings.HasPrefix(m.Content, provider.MemoryHeader+"\n") {
+			texts = append(texts, m.Content)
+		}
+	}
+	return texts
+}
 func (c *Client) SetContext(text string) {
 	if text == "" {
 		c.context = ""
@@ -121,7 +133,7 @@ func (c *Client) SetContext(text string) {
 	}
 	c.context = text
 }
-func (c *Client) SetRuntimeContext(text string)                      { c.runtimeContext = text }
+func (c *Client) SetRuntimeContext(text string) { c.runtimeContext = text }
 
 func (c *Client) Use(model, effort string) (string, string) {
 	if model != "" {

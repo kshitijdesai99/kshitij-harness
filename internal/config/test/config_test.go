@@ -202,3 +202,52 @@ func TestProviderSettingsDefaultsAndRoundTrip(t *testing.T) {
 		t.Fatalf("ProviderSettings alias lookup = %+v, want codex entry", got)
 	}
 }
+
+func TestMemoryMaxNotesDefaultsNormalizeAndLegacyCompat(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	defaults, err := config.Load()
+	if err != nil || defaults.MemoryMaxNotes != 5 {
+		t.Fatalf("default MemoryMaxNotes = %d, err = %v, want 5", defaults.MemoryMaxNotes, err)
+	}
+
+	if err := os.MkdirAll(config.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyJSON := `{"memory_max_tokens":400,"critical_memory_max_tokens":100,"top_instructions":7,"top_gotchas":4,"top_knowledge":3}`
+	if err := os.WriteFile(config.Path(), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyLoaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("legacy load failed: %v", err)
+	}
+	if legacyLoaded.MemoryMaxNotes != 5 || legacyLoaded.MemoryMaxTokens != 400 || legacyLoaded.CriticalMemoryMaxTokens != 100 || legacyLoaded.TopInstructions != 7 || legacyLoaded.TopGotchas != 4 || legacyLoaded.TopKnowledge != 3 {
+		t.Fatalf("legacy fields or default MemoryMaxNotes wrong: %+v", legacyLoaded)
+	}
+
+	for _, invalid := range []int{0, -1, -25} {
+		if err := config.Set("memory_max_notes", invalid); err != nil {
+			t.Fatal(err)
+		}
+		got, err := config.Load()
+		if err != nil || got.MemoryMaxNotes != 5 {
+			t.Fatalf("invalid memory_max_notes=%d: got %d, err=%v, want 5", invalid, got.MemoryMaxNotes, err)
+		}
+		norm := (config.Config{MemoryMaxNotes: invalid}).Normalize()
+		if norm.MemoryMaxNotes != 5 {
+			t.Fatalf("Normalize(%d) = %d, want 5", invalid, norm.MemoryMaxNotes)
+		}
+	}
+
+	cfg := config.Defaults
+	cfg.MemoryMaxNotes = 12
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.Load()
+	if err != nil || got.MemoryMaxNotes != 12 {
+		t.Fatalf("explicit MemoryMaxNotes=12 round-trip: got %d, err=%v", got.MemoryMaxNotes, err)
+	}
+}

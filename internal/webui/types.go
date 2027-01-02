@@ -171,6 +171,8 @@ type MemoryOverviewPayload struct {
 	HybridActive      bool             `json:"hybrid_active"`
 	LearningEnabled   bool             `json:"learning_enabled"`
 	LearningModel     string           `json:"learning_model"`
+	MemoryMaxNotes    int              `json:"memory_max_notes"`
+	SummaryMaxTokens  int              `json:"summary_max_tokens"`
 	MemoryBudgetBytes int              `json:"memory_budget_bytes"`
 	LastRecalledBytes int              `json:"last_recalled_bytes"`
 	LastDiagnostic    string           `json:"last_diagnostic,omitempty"`

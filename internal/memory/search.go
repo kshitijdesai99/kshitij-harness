@@ -77,9 +77,10 @@ func (s *Store) search(ctx context.Context, repo, kind, query string, limit int,
 	}
 	limit = min(limit, 100)
 	candidates := min(limit*4, 400)
-	// Chronological ordering and per-kind selection must happen before the
-	// final limit, not after truncating by lexical/semantic relevance.
-	if quotas != nil || opts.Order == "newest" || opts.Order == "oldest" {
+	// Chronological ordering, per-kind selection, and seen-excluded recall must
+	// inspect the active set before applying the final limit, so seen or old
+	// entries cannot crowd out unseen matches.
+	if quotas != nil || len(excluded) > 0 || opts.Order == "newest" || opts.Order == "oldest" {
 		all, err := s.Current(ctx, repo, kind)
 		if err != nil {
 			return nil, err
@@ -100,6 +101,22 @@ func (s *Store) search(ctx context.Context, repo, kind, query string, limit int,
 					trace.SkipReason = "no memories in requested kinds"
 					if requested > 0 {
 						trace.SkipReason = fmt.Sprintf("all %d requested memories excluded from this search", requested)
+					}
+				}
+				return nil, nil
+			}
+		} else if len(excluded) > 0 {
+			unseen := 0
+			for _, n := range all {
+				if !excluded[n.ID] {
+					unseen++
+				}
+			}
+			if unseen == 0 {
+				if trace != nil {
+					trace.SkipReason = "no active memories"
+					if len(all) > 0 {
+						trace.SkipReason = fmt.Sprintf("all %d active memories excluded from this search", len(all))
 					}
 				}
 				return nil, nil

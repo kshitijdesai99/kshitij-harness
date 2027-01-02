@@ -955,8 +955,8 @@ export function SettingsPage({
               <section className="settings-card">
                 <h2>Memory &amp; Retrieval</h2>
                 <p className="card-desc">
-                  Tune automatic memory recall budgets, candidate limits, and optional
-                  local hybrid semantic + reranker services.
+                  Configure automatic memory recall limits, repo summary budget, and
+                  optional local hybrid semantic + reranker services.
                 </p>
 
                 <label className="toggle-field">
@@ -975,72 +975,43 @@ export function SettingsPage({
 
                 <div className="form-grid-2">
                   <label className="form-field">
-                    <span>Total Memory Budget (tokens)</span>
+                    <span>Summary Max Tokens</span>
                     <input
                       type="number"
-                      min={0}
-                      max={32000}
-                      value={draft.memory_max_tokens}
+                      min={100}
+                      max={20000}
+                      value={draft.summary_max_tokens}
                       onChange={(e) =>
-                        update('memory_max_tokens', Number(e.target.value) || 0)
+                        update(
+                          'summary_max_tokens',
+                          Math.max(100, Number(e.target.value) || 2500),
+                        )
                       }
                     />
                     <small>
-                      Estimated as tokens × 4 chars ({draft.memory_max_tokens * 4} bytes).
+                      Max size for the rolling repo summary (loaded at session start and
+                      after compaction). Changing this rewrites the summary to fit.
                     </small>
                   </label>
 
                   <label className="form-field">
-                    <span>Critical Memory Sub-budget (tokens)</span>
+                    <span>Retrieved Notes (Others)</span>
                     <input
                       type="number"
-                      min={-1}
-                      max={32000}
-                      value={draft.critical_memory_max_tokens}
-                      onChange={(e) =>
-                        update('critical_memory_max_tokens', Number(e.target.value))
-                      }
-                    />
-                    <small>0 = automatic half of total; -1 = disable critical section.</small>
-                  </label>
-                </div>
-
-                <div className="form-grid-3">
-                  <label className="form-field">
-                    <span>Top Instructions</span>
-                    <input
-                      type="number"
-                      min={0}
+                      min={1}
                       max={100}
-                      value={draft.top_instructions}
+                      value={draft.memory_max_notes}
                       onChange={(e) =>
-                        update('top_instructions', Math.max(0, Number(e.target.value) || 0))
+                        update(
+                          'memory_max_notes',
+                          Math.max(1, Number(e.target.value) || 5),
+                        )
                       }
                     />
-                  </label>
-                  <label className="form-field">
-                    <span>Top Gotchas</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={draft.top_gotchas}
-                      onChange={(e) =>
-                        update('top_gotchas', Math.max(0, Number(e.target.value) || 0))
-                      }
-                    />
-                  </label>
-                  <label className="form-field">
-                    <span>Top Knowledge (facts/decisions)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      value={draft.top_knowledge}
-                      onChange={(e) =>
-                        update('top_knowledge', Math.max(0, Number(e.target.value) || 0))
-                      }
-                    />
+                    <small>
+                      Number of top-ranked unseen notes (any kind) to load per turn.
+                      Already-loaded notes are skipped.
+                    </small>
                   </label>
                 </div>
 
@@ -1210,23 +1181,6 @@ export function SettingsPage({
                     </label>
                   </div>
                 )}
-
-                <label className="form-field">
-                  <span>Repo Summary Max Tokens</span>
-                  <input
-                    type="number"
-                    min={100}
-                    max={20000}
-                    value={draft.summary_max_tokens}
-                    onChange={(e) =>
-                      update('summary_max_tokens', Math.max(100, Number(e.target.value) || 2500))
-                    }
-                  />
-                  <small>
-                    Budget for the rolling per-repo memory summary ({draft.summary_max_tokens * 4}{' '}
-                    chars).
-                  </small>
-                </label>
               </section>
             )}
 

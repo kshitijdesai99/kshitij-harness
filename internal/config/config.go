@@ -42,22 +42,23 @@ func (p ProviderConfig) IsEnabled() bool {
 }
 
 type Config struct {
-	Agents              AgentsConfig              `json:"agents"`
-	Provider            string                    `json:"provider"` // backend adapter; model ids are independent
-	Model               string                    `json:"model"`
-	Effort              string                    `json:"effort"`     // reasoning: low, medium, high
-	WebSearch           bool                      `json:"web_search"` // Codex's built-in search, run on OpenAI's side
-	System              string                    `json:"system"`
-	ModelIdleTimeoutSec int                       `json:"model_idle_timeout_sec"` // model connection silence; <=0 uses 120s
-	TimeoutSec          int                       `json:"timeout_sec"`            // per bash command
-	OutputCap           int                       `json:"output_cap"`             // bytes of command output sent to the model
-	Safe                []string                  `json:"safe"`                   // commands (or "cmd sub") that run without asking
-	Auto                bool                      `json:"auto"`                   // automatically approve command execution
-	MemoryProvider      string                    `json:"memory_provider,omitempty"`
-	MemoryModel         string                    `json:"memory_model"`           // opt-in background memory model; "" = chat model, "off" = disabled
-	SummaryMaxTokens    int                       `json:"summary_max_tokens"`     // memory summary size, estimated as chars/4
-	TopInstructions     int                       `json:"top_instructions"`       // matching instructions sent per message
-	TopGotchas          int                       `json:"top_gotchas"`            // matching gotchas sent per message
+	Agents              AgentsConfig `json:"agents"`
+	Provider            string       `json:"provider"` // backend adapter; model ids are independent
+	Model               string       `json:"model"`
+	Effort              string       `json:"effort"`     // reasoning: low, medium, high
+	WebSearch           bool         `json:"web_search"` // Codex's built-in search, run on OpenAI's side
+	System              string       `json:"system"`
+	ModelIdleTimeoutSec int          `json:"model_idle_timeout_sec"` // model connection silence; <=0 uses 120s
+	TimeoutSec          int          `json:"timeout_sec"`            // per bash command
+	OutputCap           int          `json:"output_cap"`             // bytes of command output sent to the model
+	Safe                []string     `json:"safe"`                   // commands (or "cmd sub") that run without asking
+	Auto                bool         `json:"auto"`                   // automatically approve command execution
+	MemoryProvider      string       `json:"memory_provider,omitempty"`
+	MemoryModel         string       `json:"memory_model"`       // opt-in background memory model; "" = chat model, "off" = disabled
+	SummaryMaxTokens    int          `json:"summary_max_tokens"` // memory summary size, estimated as chars/4
+	MemoryMaxNotes      int          `json:"memory_max_notes"`   // top-N unseen ranked non-summary notes loaded per turn
+	TopInstructions     int          `json:"top_instructions"`   // matching instructions sent per message
+	TopGotchas          int          `json:"top_gotchas"`        // matching gotchas sent per message
 
 	TopKnowledge            int                       `json:"top_knowledge"`              // matching facts and decisions per kind
 	MemoryMaxTokens         int                       `json:"memory_max_tokens"`          // total injected memory budget, estimated as chars/4
@@ -96,6 +97,7 @@ var Defaults = Config{
 	Auto:             true,
 	MemoryModel:      "off",
 	SummaryMaxTokens: 2500,
+	MemoryMaxNotes:   5,
 	TopInstructions:  10,
 	TopGotchas:       10,
 	TopKnowledge:     5,
@@ -153,6 +155,14 @@ func Path() string {
 	return filepath.Join(Dir(), "config.json")
 }
 
+// Normalize applies defaults for positive-only settings loaded from older configs.
+func (c Config) Normalize() Config {
+	if c.MemoryMaxNotes <= 0 {
+		c.MemoryMaxNotes = Defaults.MemoryMaxNotes
+	}
+	return c
+}
+
 // Validate checks configuration invariants before saving or applying.
 func (c Config) Validate() error {
 	if c.Agents.MaxLive < 1 {
@@ -172,6 +182,7 @@ func (c Config) Validate() error {
 
 // Save writes a complete validated Config atomically to ~/.kh/config.json.
 func Save(c Config) error {
+	c = c.Normalize()
 	if err := c.Validate(); err != nil {
 		return err
 	}
@@ -223,6 +234,7 @@ func Load() (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
+	c = c.Normalize()
 	if c.Agents.MaxLive < 1 {
 		return c, fmt.Errorf("%s: agents.max_live must be at least 1 (including the root)", path)
 	}

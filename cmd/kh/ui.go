@@ -183,29 +183,29 @@ func openBrowser(url string) {
 }
 
 type webApp struct {
-	mu            sync.Mutex
-	closeOnce     sync.Once
-	broker        *webui.Broker
-	baseCfg       config.Config
-	fromFile      config.Config
-	exePath       string
-	startupFP     string
-	buildID       string
-	cwd           string
-	repoScope     string
-	owner         string
-	gitBranch     string
-	db            *memory.Store
-	eco           *ecosystemRuntime
-	visualManager *visual.Manager
+	mu              sync.Mutex
+	closeOnce       sync.Once
+	broker          *webui.Broker
+	baseCfg         config.Config
+	fromFile        config.Config
+	exePath         string
+	startupFP       string
+	buildID         string
+	cwd             string
+	repoScope       string
+	owner           string
+	gitBranch       string
+	db              *memory.Store
+	eco             *ecosystemRuntime
+	visualManager   *visual.Manager
 	foundation      projectconfig.FoundationSnapshot
 	foundationCache map[string]projectconfig.FoundationSnapshot
-	session       *webChatSession
-	stopWorkers   func()
-	workers       []webui.WorkerInfo
-	catalogMu     sync.Mutex
-	catalogs      []provider.ProviderCatalog
-	catalogAt     time.Time
+	session         *webChatSession
+	stopWorkers     func()
+	workers         []webui.WorkerInfo
+	catalogMu       sync.Mutex
+	catalogs        []provider.ProviderCatalog
+	catalogAt       time.Time
 }
 
 func newWebApp(ctx context.Context, cfg, fromFile config.Config, initialSessionID string) (*webApp, error) {
@@ -703,6 +703,7 @@ func (a *webApp) openSession(ctx context.Context, id string, resuming bool) (*we
 		onMemoryRecall: ws.handleMemoryRecall,
 		budget: memory.Budget{
 			SummaryChars:    cfg.SummaryMaxTokens * 4,
+			MaxNotes:        cfg.MemoryMaxNotes,
 			CriticalChars:   cfg.CriticalMemoryChars(),
 			TopInstructions: cfg.TopInstructions,
 			TopGotchas:      cfg.TopGotchas,
@@ -953,6 +954,7 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 	if mod.NormalizeModelEffort != nil {
 		cfg.Model, cfg.Effort = mod.NormalizeModelEffort(cfg.Model, cfg.Effort)
 	}
+	cfg = cfg.Normalize()
 	if err := config.Save(cfg); err != nil {
 		return webui.ConfigPayload{}, err
 	}
@@ -966,6 +968,7 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 	a.catalogMu.Unlock()
 
 	a.mu.Lock()
+	prevSummaryMaxTokens := a.baseCfg.SummaryMaxTokens
 	a.baseCfg = cfg
 	sess := a.session
 	a.mu.Unlock()
@@ -973,6 +976,15 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 	if a.eco != nil {
 		_ = a.eco.refreshLimit(ctx)
 	}
+
+	shouldRebuildSummary := cfg.SummaryMaxTokens != prevSummaryMaxTokens &&
+		cfg.MemoryModel != "off" &&
+		a.eco != nil &&
+		a.eco.self.ParentID == ""
+	publishState := func() {
+		a.broker.Publish(webui.Event{Type: "state", Data: a.Snapshot(context.Background())})
+	}
+	rebuiltActive := false
 
 	if sess != nil && sess.chat != nil && !sess.IsRunning() {
 		// Apply provider / model / effort / auto live without resetting the session.
@@ -990,6 +1002,7 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 		// Apply memory budget & hybrid settings live.
 		sess.chat.budget = memory.Budget{
 			SummaryChars:    cfg.SummaryMaxTokens * 4,
+			MaxNotes:        cfg.MemoryMaxNotes,
 			CriticalChars:   cfg.CriticalMemoryChars(),
 			TopInstructions: cfg.TopInstructions,
 			TopGotchas:      cfg.TopGotchas,
@@ -998,7 +1011,7 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 		}
 		sess.chat.reloadMemory(ctx)
 
-		// Refresh background learner if learning model or provider changed.
+		// Refresh background learner if learning model, provider, or summary budget changed.
 		if cfg.MemoryModel != sess.chat.seen.MemoryModel || cfg.MemoryProvider != sess.chat.seen.MemoryProvider || cfg.SummaryMaxTokens != sess.chat.seen.SummaryMaxTokens {
 			if sess.chat.learn != nil {
 				sess.chat.learn.Close(2 * time.Second)
@@ -1011,7 +1024,18 @@ func (a *webApp) SaveConfig(ctx context.Context, cfg config.Config) (webui.Confi
 			sess.chat.seen.MemoryProvider = cfg.MemoryProvider
 			sess.chat.seen.SummaryMaxTokens = cfg.SummaryMaxTokens
 		}
+		if shouldRebuildSummary && sess.chat.learn != nil {
+			sess.chat.learn.RebuildSummary(publishState)
+			rebuiltActive = true
+		}
 		a.broker.Publish(webui.Event{Type: "state", Data: a.Snapshot(ctx)})
+	}
+	if shouldRebuildSummary && !rebuiltActive && a.db != nil {
+		go func(c config.Config) {
+			l := learn.New(a.db, a.repoScope, a.owner, hookModel(c), c.SummaryMaxTokens*4)
+			l.RebuildSummary(publishState)
+			l.Close(2 * time.Minute)
+		}(cfg)
 	}
 
 	return webui.ConfigPayload{
@@ -1308,6 +1332,8 @@ func (a *webApp) GetMemory(ctx context.Context, scope, kind, query string) (webu
 		HybridConfigured:  cfg.HybridMemory(),
 		LearningEnabled:   cfg.MemoryModel != "off",
 		LearningModel:     cfg.MemoryModel,
+		MemoryMaxNotes:    cfg.MemoryMaxNotes,
+		SummaryMaxTokens:  cfg.SummaryMaxTokens,
 		MemoryBudgetBytes: cfg.MemoryMaxTokens * 4,
 		Notes:             views,
 		RepoCount:         len(repoNotes),

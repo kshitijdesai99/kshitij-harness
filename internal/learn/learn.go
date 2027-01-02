@@ -69,15 +69,21 @@ func New(store *memory.Store, repo, owner string, model Model, summaryChars int)
 
 // enqueue drops work rather than block the chat when the queue is full.
 func (l *Learner) enqueue(job func(context.Context)) {
+	_ = l.tryEnqueue(job)
+}
+
+func (l *Learner) tryEnqueue(job func(context.Context)) bool {
 	l.queueMu.Lock()
 	defer l.queueMu.Unlock()
 	if l.closed {
-		return
+		return false
 	}
 	select {
 	case l.jobs <- job:
+		return true
 	default:
 		l.notice("Memory hook dropped: background queue is full.")
+		return false
 	}
 }
 
@@ -400,32 +406,67 @@ func (l *Learner) put(ctx context.Context, n memory.Note, seen map[string]int64,
 // summarize rebuilds the summary from current notes, never from the old
 // summary, so details cannot fade over repeated rewrites. The size limit is
 // enforced here in code: keys that do not fit are dropped.
-func (l *Learner) summarize(ctx context.Context) { l.summarizeAttempt(ctx, true) }
+func (l *Learner) summarize(ctx context.Context) { l.summarizeAttempt(ctx, true, false, nil) }
 
-func (l *Learner) summarizeAttempt(ctx context.Context, retry bool) {
+// RebuildSummary queues a forced summary rewrite from current canonical notes,
+// bypassing source-revision equality, and invokes onDone after completion if set.
+func (l *Learner) RebuildSummary(onDone func()) {
+	if l == nil {
+		if onDone != nil {
+			onDone()
+		}
+		return
+	}
+	queued := l.tryEnqueue(func(ctx context.Context) {
+		l.summarizeAttempt(ctx, true, true, onDone)
+	})
+	if !queued && onDone != nil {
+		onDone()
+	}
+}
+
+func summarySystemPrompt(summaryChars int) string {
+	if summaryChars <= 0 {
+		return summaryPrompt
+	}
+	targetTokens := max(1, summaryChars/4)
+	return fmt.Sprintf("%s\nTarget limit: at most %d tokens (~%d characters).", summaryPrompt, targetTokens, summaryChars)
+}
+
+func (l *Learner) summarizeAttempt(ctx context.Context, retry, force bool, onDone func()) {
+	finish := func() {
+		if onDone != nil {
+			onDone()
+		}
+	}
 	snapshot, err := l.store.SourceSnapshot(ctx, l.repo)
 	if err != nil {
 		l.notice("Memory summary failed reading notes: " + err.Error())
+		finish()
 		return
 	}
 	sum, _, err := l.store.Summary(ctx, l.repo)
 	if err != nil {
 		l.notice("Memory summary failed reading summary: " + err.Error())
+		finish()
 		return
 	}
-	if sum.ID != 0 && sum.SourceRevision == snapshot.Revision {
+	if !force && sum.ID != 0 && sum.SourceRevision == snapshot.Revision {
+		finish()
 		return
 	}
 	cur := snapshot.Notes
 	if len(cur) == 0 {
+		finish()
 		return // stale derived summaries are suppressed by the store
 	}
 	var out struct {
 		Overview string
 		Keys     []string
 	}
-	if err := l.ask(ctx, summaryPrompt, "Current notes:\n"+listing(cur), &out); err != nil {
+	if err := l.ask(ctx, summarySystemPrompt(l.summaryChars), "Current notes:\n"+listing(cur), &out); err != nil {
 		l.notice("Memory summary failed: extraction unavailable (" + err.Error() + "); previous summary retained.")
+		finish()
 		return
 	}
 	byKey := map[string]memory.Note{}
@@ -449,18 +490,20 @@ func (l *Learner) summarizeAttempt(ctx context.Context, retry bool) {
 	}
 	if overview == "" {
 		l.notice("Memory summary rejected: empty overview.")
+		finish()
 		return
 	}
 	_, err = l.store.SaveSummary(ctx, memory.Note{Repo: l.repo, Kind: "summary", Key: memory.SummaryKey, Text: overview,
 		Refs: keys, Owner: l.owner, Source: "summary"}, snapshot.SummaryID, snapshot.Revision)
 	if errors.Is(err, memory.ErrStale) {
 		l.notice("Memory summary rejected: notes changed during rebuild.")
-		if retry {
-			l.enqueue(func(ctx context.Context) { l.summarizeAttempt(ctx, false) })
+		if retry && l.tryEnqueue(func(ctx context.Context) { l.summarizeAttempt(ctx, false, force, onDone) }) {
+			return
 		}
 	} else if err != nil {
 		l.notice("Memory summary failed saving: " + err.Error())
 	}
+	finish()
 }
 
 func contains(list []string, s string) bool {
