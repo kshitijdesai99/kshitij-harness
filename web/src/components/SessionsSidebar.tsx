@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { formatRelativeTime } from '../format'
 import type { SessionSummary } from '../types'
 
 interface SessionsSidebarProps {
@@ -24,19 +25,6 @@ interface SessionsSidebarProps {
   onDelete: (id: string) => Promise<void>
   onFork: () => Promise<void>
   onCompact: () => Promise<void>
-}
-
-function formatRelativeTime(iso: string): string {
-  try {
-    const d = new Date(iso)
-    const diffMs = Date.now() - d.getTime()
-    if (diffMs < 60_000) return 'Just now'
-    if (diffMs < 3_600_000) return `${Math.floor(diffMs / 60_000)}m ago`
-    if (diffMs < 86_400_000) return `${Math.floor(diffMs / 3_600_000)}h ago`
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  } catch {
-    return ''
-  }
 }
 
 export function SessionsSidebar({

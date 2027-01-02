@@ -1,0 +1,98 @@
+:root {
+  color-scheme: dark;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --bg: #0c0e13;
+  --bg-elevated: #13161e;
+  --bg-surface: #181c26;
+  --bg-hover: #1f2432;
+  --border: #252b3b;
+  --border-strong: #323a4f;
+
+  --text: #e8ecf5;
+  --text-secondary: #9aa4b8;
+  --text-muted: #6c758a;
+
+  --accent: #6c8cff;
+  --accent-soft: rgba(108, 140, 255, 0.14);
+  --accent-border: rgba(108, 140, 255, 0.35);
+
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.13);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.12);
+  --err: #f87171;
+  --err-soft: rgba(248, 113, 113, 0.13);
+
+  --user-bg: #1c2438;
+  --user-border: #2b3857;
+  --code-bg: #0a0c10;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f7f8fb;
+  --bg-elevated: #ffffff;
+  --bg-surface: #f0f2f7;
+  --bg-hover: #e7eaf2;
+  --border: #dfe3ec;
+  --border-strong: #c8cfdd;
+
+  --text: #151923;
+  --text-secondary: #4c5569;
+  --text-muted: #7a8398;
+
+  --accent: #3b63f6;
+  --accent-soft: rgba(59, 99, 246, 0.1);
+  --accent-border: rgba(59, 99, 246, 0.32);
+
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.1);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.1);
+  --err: #dc2626;
+  --err-soft: rgba(220, 38, 38, 0.09);
+
+  --user-bg: #eef2ff;
+  --user-border: #cdd8ff;
+  --code-bg: #f3f5f9;
+  --shadow: 0 12px 28px rgba(15, 23, 42, 0.12);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+.app-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+

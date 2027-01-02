@@ -331,8 +331,23 @@ func TestPluginLifecycleCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "UserPromptSubmit") || strings.Contains(string(raw), `"hook_event_name":"Stop"`) {
-		t.Fatalf("peer message hooks: %s", raw)
+	if strings.Contains(string(raw), "UserPromptSubmit") {
+		t.Fatalf("peer message emitted UserPromptSubmit: %s", raw)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var in struct {
+			Event  string `json:"hook_event_name"`
+			Active bool   `json:"stop_hook_active"`
+		}
+		if err := json.Unmarshal([]byte(line), &in); err != nil {
+			t.Fatalf("peer message hook json %q: %v", line, err)
+		}
+		if in.Event == "Stop" && !in.Active {
+			t.Fatalf("peer message Stop hook must set stop_hook_active=true: %s", raw)
+		}
 	}
 	paths, _ = filepath.Glob(filepath.Join(home, ".claude", "projects", "kh-plugin-*", "*.jsonl"))
 	for _, path := range paths {

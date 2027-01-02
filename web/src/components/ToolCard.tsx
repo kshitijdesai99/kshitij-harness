@@ -19,6 +19,7 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react'
+import { formatDuration } from '../format'
 import type { TimelineItem } from '../types'
 import { resolveLocalUrl } from './MarkdownContent'
 
@@ -176,15 +177,6 @@ function formatInput(name: string | undefined, input: unknown): string {
   }
   if (typeof input === 'string') return input
   return String(input)
-}
-
-export function formatDuration(ms?: number): string {
-  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-  const mins = Math.floor(ms / 60000)
-  const secs = Math.round((ms % 60000) / 1000)
-  return `${mins}m ${secs}s`
 }
 
 export function summarizeInput(item: TimelineItem): string {

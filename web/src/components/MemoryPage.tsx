@@ -21,6 +21,7 @@ import {
   saveConfig,
   setMemoryImportance,
 } from '../api'
+import { fmtDate } from '../format'
 import { tokenizeMemoryTrace } from '../memoryTrace'
 import type { MemoryNoteView, MemoryOverviewPayload } from '../types'
 import type { SettingsSection } from './SettingsPage'
@@ -34,19 +35,6 @@ const KINDS = ['', 'instruction', 'gotcha', 'fact', 'decision', 'summary', 'refe
 
 export function canToggleImportance(kind: string): boolean {
   return kind !== 'summary' && kind !== 'reference'
-}
-
-function fmtDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
 }
 
 export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {

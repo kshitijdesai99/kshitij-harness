@@ -5,10 +5,7 @@ import {
   ArrowDown,
   Bot,
   Brain,
-  Check,
-  Copy,
   FolderGit2,
-  Info,
   Loader2,
   MessageSquare,
   Moon,
@@ -40,32 +37,21 @@ import { ActivityGroup } from './components/ActivityGroup'
 import { ActiveImportsBar } from './components/ActiveImportsBar'
 import { ApprovalDock } from './components/ApprovalDock'
 import { Composer } from './components/Composer'
-import { MarkdownContent } from './components/MarkdownContent'
 import { MemoryPage } from './components/MemoryPage'
 import { ModelPicker } from './components/ModelPicker'
 import { SessionsSidebar } from './components/SessionsSidebar'
 import { SettingsPage, type SettingsSection } from './components/SettingsPage'
 import { StatsPage } from './components/StatsPage'
+import { TimelineRow } from './components/TimelineRow'
 import { WorkersDrawer } from './components/WorkersDrawer'
+import { fmtSecs, fmtTokens } from './format'
+import { applySSEEvent, groupTimeline } from './state/timeline'
 import type {
   ProviderCatalog,
   ProviderModuleView,
   SessionSummary,
-  SSEEvent,
   StateSnapshot,
-  TimelineItem,
-  TurnStats,
 } from './types'
-
-function fmtTokens(n: number): string {
-  if (n < 1000) return String(n)
-  return `${(n / 1000).toFixed(1)}k`
-}
-
-function fmtSecs(ms: number): string {
-  if (!ms) return '—'
-  return `${(ms / 1000).toFixed(1)}s`
-}
 
 function folderName(cwd: string): string {
   if (!cwd) return 'workspace'
@@ -77,119 +63,6 @@ function formatActivity(activity?: string): string {
   if (!activity) return 'working'
   if (activity === 'tool') return 'running tool'
   return activity
-}
-
-function isActivityItem(item: TimelineItem): boolean {
-  return (
-    item.kind === 'tool' ||
-    item.kind === 'hosted_action' ||
-    item.kind === 'action'
-  )
-}
-
-type GroupedTimelineEntry =
-  | { type: 'single'; item: TimelineItem }
-  | { type: 'activity'; key: string; items: TimelineItem[] }
-
-function groupTimeline(timeline: TimelineItem[]): GroupedTimelineEntry[] {
-  const entries: GroupedTimelineEntry[] = []
-  for (const item of timeline) {
-    if (isActivityItem(item)) {
-      const prev = entries[entries.length - 1]
-      if (prev && prev.type === 'activity') {
-        prev.items.push(item)
-      } else {
-        entries.push({
-          type: 'activity',
-          key: `activity-${item.id}`,
-          items: [item],
-        })
-      }
-    } else {
-      entries.push({ type: 'single', item })
-    }
-  }
-  return entries
-}
-
-function applySSEEvent(prev: StateSnapshot | null, ev: SSEEvent): StateSnapshot | null {
-  if (ev.type === 'state') {
-    return ev.data as StateSnapshot
-  }
-  if (!prev) return prev
-
-  switch (ev.type) {
-    case 'status':
-      return {
-        ...prev,
-        running: Boolean(ev.data?.running),
-        activity: ev.data?.activity ?? '',
-      }
-    case 'item_upsert': {
-      const item = ev.data as TimelineItem
-      const list = prev.timeline ?? []
-      const idx = list.findIndex((x) => x.id === item.id)
-      const nextTimeline =
-        idx >= 0
-          ? list.map((x, i) => (i === idx ? item : x))
-          : [...list, item]
-      return { ...prev, timeline: nextTimeline }
-    }
-    case 'assistant_delta': {
-      const { id, delta } = ev.data as { id: string; delta: string }
-      const list = prev.timeline ?? []
-      const idx = list.findIndex((x) => x.id === id)
-      if (idx < 0) return prev
-      const nextTimeline = [...list]
-      nextTimeline[idx] = {
-        ...nextTimeline[idx],
-        text: (nextTimeline[idx].text || '') + delta,
-        streaming: true,
-      }
-      return { ...prev, timeline: nextTimeline }
-    }
-    case 'approval_request': {
-      const current = prev.pending_approvals ?? []
-      const exists = current.some((a) => a.id === ev.data.id)
-      if (exists) return prev
-      return {
-        ...prev,
-        pending_approvals: [...current, ev.data],
-      }
-    }
-    case 'approval_resolved':
-      return {
-        ...prev,
-        pending_approvals: (prev.pending_approvals ?? []).filter((a) => a.id !== ev.data.id),
-      }
-    case 'stats':
-      return {
-        ...prev,
-        last_stats: ev.data as TurnStats,
-      }
-    case 'workers':
-      return {
-        ...prev,
-        workers: ev.data ?? [],
-      }
-    case 'session_title':
-      if (ev.data?.id === prev.session_id && ev.data?.title) {
-        return {
-          ...prev,
-          session_title: ev.data.title,
-        }
-      }
-      return prev
-    case 'memory_recall':
-      return {
-        ...prev,
-        last_memory_used: Boolean(ev.data?.used),
-        last_memory_bytes: Number(ev.data?.bytes || 0),
-        last_memory_summary: String(ev.data?.summary || ''),
-      }
-    default:
-      return prev
-  }
 }
 
 type AppPage = 'chat' | 'memory' | 'stats' | 'settings'
@@ -847,175 +720,6 @@ export function App() {
           <img src={lightboxImage} alt="Full size attachment" className="lightbox-img" />
         </div>
       )}
-    </div>
-  )
-}
-
-function TimelineRow({
-  item,
-  onImageClick,
-}: {
-  item: TimelineItem
-  onImageClick: (src: string) => void
-}) {
-  switch (item.kind) {
-    case 'user':
-      return (
-        <div className="msg-user-row">
-          <div className="msg-user-bubble">
-            {item.loaded_skill && (
-              <span className="msg-loaded-skill">
-                <Sparkles size={13} aria-hidden="true" />
-                Skill loaded · /{item.loaded_skill}
-              </span>
-            )}
-            {item.image_preview && (
-              <button
-                type="button"
-                className="msg-image-btn"
-                onClick={() => onImageClick(item.image_preview!)}
-              >
-                <img
-                  src={item.image_preview}
-                  alt="Attached"
-                  className="msg-image-preview"
-                />
-              </button>
-            )}
-            <div className="msg-user-text">{item.text}</div>
-          </div>
-        </div>
-      )
-
-    case 'commentary':
-      return (
-        <div className="msg-commentary">
-          <MarkdownContent
-            content={item.text || ''}
-            streaming={item.streaming}
-            onImageClick={onImageClick}
-          />
-        </div>
-      )
-
-    case 'assistant':
-      return (
-        <div className="msg-assistant">
-          <MarkdownContent
-            content={item.text || ''}
-            streaming={item.streaming}
-            onImageClick={onImageClick}
-          />
-          {!item.streaming && item.text && (
-            <CopyMarkdownButton text={item.text} />
-          )}
-        </div>
-      )
-
-    case 'notice': {
-      const txt = item.text || ''
-      if (
-        txt.startsWith('Memory search:') ||
-        txt.startsWith('(context)') ||
-        txt.startsWith('(project config)')
-      ) {
-        return null
-      }
-      return (
-        <div className="inline-pill pill-notice">
-          <Info size={13} />
-          <span>{txt}</span>
-        </div>
-      )
-    }
-
-    case 'warning':
-      return (
-        <div className="inline-pill pill-warning">
-          <AlertTriangle size={13} />
-          <span>{item.text}</span>
-        </div>
-      )
-
-    case 'error':
-      return (
-        <div className="error-card">
-          <AlertTriangle size={15} />
-          <span>{item.text}</span>
-        </div>
-      )
-
-    case 'agent_result':
-      return (
-        <div className="agent-result-card">
-          <div className="agent-result-header">
-            <Bot size={15} />
-            <span className="agent-result-name">
-              Worker result — {item.agent_name}
-              {item.task_id ? ` (${item.task_id})` : ''}
-            </span>
-            {item.truncated && <span className="agent-truncated">truncated</span>}
-          </div>
-          {item.task && (
-            <details className="agent-task-details">
-              <summary>Assigned task</summary>
-              <pre>{item.task}</pre>
-            </details>
-          )}
-          <div className="agent-result-body">
-            <MarkdownContent
-              content={item.conclusion || '_No final conclusion reported._'}
-              onImageClick={onImageClick}
-            />
-          </div>
-        </div>
-      )
-
-    default:
-      return null
-  }
-}
-
-function CopyMarkdownButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
-  const timerRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current)
-      }
-    }
-  }, [])
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current)
-      }
-      timerRef.current = window.setTimeout(() => {
-        setCopied(false)
-        timerRef.current = null
-      }, 1800)
-    } catch {
-      // ignore clipboard errors
-    }
-  }
-
-  return (
-    <div className="msg-actions">
-      <button
-        type="button"
-        className={`copy-md-btn ${copied ? 'is-copied' : ''}`}
-        onClick={() => void handleCopy()}
-        title={copied ? 'Copied' : 'Copy markdown'}
-        aria-label={copied ? 'Copied' : 'Copy markdown'}
-      >
-        {copied ? <Check size={13} /> : <Copy size={13} />}
-        {copied && <span>Copied</span>}
-      </button>
     </div>
   )
 }

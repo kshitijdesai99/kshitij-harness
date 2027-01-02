@@ -11,8 +11,9 @@ import {
   Terminal,
   Workflow,
 } from 'lucide-react'
+import { formatDuration } from '../format'
 import type { TimelineItem } from '../types'
-import { formatDuration, describeCapabilityLoad, summarizeInput, ToolCard } from './ToolCard'
+import { describeCapabilityLoad, summarizeInput, ToolCard } from './ToolCard'
 
 function truncate(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim()
