@@ -1,0 +1,77 @@
+name: Bug report
+description: Report unexpected behavior or a crash in kh.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Briefly describe what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide the exact commands, inputs, or UI actions needed to reproduce the issue.
+      placeholder: |
+        1. Run `...`
+        2. Send `...`
+        3. Observe `...`
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe what you expected to happen and what happened.
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15.2 / Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: input
+    id: go_version
+    attributes:
+      label: Go version
+      description: Output of `go version` (if building from source).
+      placeholder: go1.25.0
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: kh mode
+      options:
+        - Web UI
+        - Terminal
+        - Headless (-p) / CLI subcommand
+        - Build / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - OpenAI Codex
+        - Google Antigravity
+        - OpenRouter
+        - Not applicable / Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and output
+      description: Paste relevant terminal output or error messages. Remove tokens, API keys, and personal data first.
+      render: shell
