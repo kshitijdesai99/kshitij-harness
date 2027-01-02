@@ -43,12 +43,13 @@ type Input struct {
 // Context preserves the provenance of each hook output field.
 // JSON encoding keeps payload text separate from the host's context framing.
 type Context struct {
-	Plugin     string `json:"plugin"`
-	PluginRoot string `json:"plugin_root,omitempty"`
-	Event      string `json:"event"`
-	Kind       string `json:"kind"`
-	Text       string `json:"text"`
-	UserOptIn  bool   `json:"-"` // Host-assigned import provenance, never read from hook stdout.
+	Plugin     string            `json:"plugin"`
+	PluginRoot string            `json:"plugin_root,omitempty"`
+	Event      string            `json:"event"`
+	Kind       string            `json:"kind"`
+	Text       string            `json:"text"`
+	Skills     map[string]string `json:"skills,omitempty"`
+	UserOptIn  bool              `json:"-"` // Host-assigned import provenance, never read from hook stdout.
 }
 
 type Result struct {

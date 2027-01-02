@@ -151,16 +151,18 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 						continue
 					}
 					if tInfo, err := l.lstat(target); err == nil && tInfo.IsDir() {
-						l.command(name, filepath.Join(target, "SKILL.md"))
-						if _, ok := l.config.Commands[name]; ok {
+						skillPath := filepath.Join(target, "SKILL.md")
+						l.command(name, skillPath)
+						if l.config.commandPaths[name] == skillPath {
 							l.config.commandRoots[name] = resolved
 						}
 					}
 					continue
 				}
 				if entry.IsDir() {
-					l.command(name, filepath.Join(entryPath, "SKILL.md"))
-					if _, ok := l.config.Commands[name]; ok {
+					skillPath := filepath.Join(entryPath, "SKILL.md")
+					l.command(name, skillPath)
+					if l.config.commandPaths[name] == skillPath {
 						l.config.commandRoots[name] = resolved
 					}
 				}
@@ -179,8 +181,9 @@ func (l *loader) loadSelectedPlugin(item SelectedImport) {
 				}
 				if strings.ToLower(filepath.Ext(name)) == ".md" {
 					key := strings.TrimSuffix(name, filepath.Ext(name))
-					l.command(key, filepath.Join(commandsDir, name))
-					if _, ok := l.config.Commands[key]; ok {
+					cmdPath := filepath.Join(commandsDir, name)
+					l.command(key, cmdPath)
+					if l.config.commandPaths[key] == cmdPath {
 						l.config.commandRoots[key] = resolved
 					}
 				}

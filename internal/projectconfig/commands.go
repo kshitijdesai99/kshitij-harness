@@ -41,6 +41,35 @@ func (c *Config) isSkill(key string) bool {
 	return c.assets[c.commandPaths[key]].Kind == "skill"
 }
 
+// PluginSkills returns a fresh map of indexed skill names to their SKILL.md
+// paths owned by pluginRoot. Commands, overridden skills, and non-matching
+// roots are excluded. Returns nil if no skills match.
+func (c *Config) PluginSkills(pluginRoot string) map[string]string {
+	pluginRoot = strings.TrimSpace(pluginRoot)
+	if c == nil || pluginRoot == "" {
+		return nil
+	}
+	cleanRoot := filepath.Clean(pluginRoot)
+	var skills map[string]string
+	for key, root := range c.commandRoots {
+		if root == "" || filepath.Clean(root) != cleanRoot {
+			continue
+		}
+		if !c.isSkill(key) {
+			continue
+		}
+		path := c.commandPaths[key]
+		if path == "" {
+			continue
+		}
+		if skills == nil {
+			skills = make(map[string]string)
+		}
+		skills[key] = path
+	}
+	return skills
+}
+
 // A standalone name can select a skill at either end of a request. Require an
 // explicit "use ... skill" for single words, and never guess between matches.
 func (c *Config) namedSkill(message string) (string, string) {

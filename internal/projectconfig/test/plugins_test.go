@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kh/internal/projectconfig"
 )
 
 func plugin(t *testing.T, root, dir, manifest string) string {
@@ -272,4 +274,59 @@ func TestPluginRejectsUnsafePathsAndSymlinks(t *testing.T) {
 			t.Fatal("symlink followed")
 		}
 	})
+}
+
+func TestPluginSkillsLocalBundles(t *testing.T) {
+	_, root := fixture(t)
+	demoDir := plugin(t, root, ".claude/plugins/demo", `{"name":"demo"}`)
+	reviewPath := write(t, demoDir, "skills/review/SKILL.md", "---\ndescription: Review\n---\nREVIEW")
+	auditPath := write(t, demoDir, "skills/audit/SKILL.md", "---\ndescription: Audit\n---\nAUDIT")
+	write(t, demoDir, "skills/overridden/SKILL.md", "---\ndescription: Old\n---\nOLD")
+	write(t, demoDir, "commands/check.md", "COMMAND_BODY")
+
+	// Override demo:overridden from a higher-precedence .agents plugin bundle.
+	overrideDir := plugin(t, root, ".agents/plugins/demo", `{"name":"demo"}`)
+	overridePath := write(t, overrideDir, "skills/overridden/SKILL.md", "---\ndescription: New\n---\nNEW")
+
+	// Plugin with custom manifest skills path ("skills": "./extra-skills").
+	customDir := plugin(t, root, ".agents/plugins/custom", `{"name":"custom","skills":"./extra-skills"}`)
+	customStandardPath := write(t, customDir, "skills/base/SKILL.md", "---\ndescription: Base\n---\nBASE")
+	customExtraPath := write(t, customDir, "extra-skills/bonus/SKILL.md", "---\ndescription: Bonus\n---\nBONUS")
+
+	// Plugin with only a command and zero skills.
+	emptyDir := plugin(t, root, ".claude/plugins/empty", `{"name":"empty"}`)
+	write(t, emptyDir, "commands/only.md", "ONLY_COMMAND")
+
+	c := load(t, root)
+	got := c.PluginSkills(" " + demoDir + string(filepath.Separator) + ". ")
+	if len(got) != 2 || got["demo:review"] != reviewPath || got["demo:audit"] != auditPath {
+		t.Fatalf("PluginSkills(demoDir) = %#v, want demo:review and demo:audit only", got)
+	}
+	// Mutating returned map must not affect subsequent calls.
+	got["demo:review"] = "mutated"
+	if again := c.PluginSkills(demoDir); again["demo:review"] != reviewPath {
+		t.Fatalf("PluginSkills returned shared map: %#v", again)
+	}
+
+	gotOverride := c.PluginSkills(overrideDir)
+	if len(gotOverride) != 1 || gotOverride["demo:overridden"] != overridePath {
+		t.Fatalf("PluginSkills(overrideDir) = %#v, want demo:overridden", gotOverride)
+	}
+	gotCustom := c.PluginSkills(customDir)
+	if len(gotCustom) != 2 || gotCustom["custom:base"] != customStandardPath || gotCustom["custom:bonus"] != customExtraPath {
+		t.Fatalf("PluginSkills(customDir) = %#v, want custom:base and custom:bonus", gotCustom)
+	}
+	if empty := c.PluginSkills(emptyDir); empty != nil {
+		t.Fatalf("PluginSkills(emptyDir) = %#v, want nil", empty)
+	}
+	if missing := c.PluginSkills("/no/such/plugin"); missing != nil {
+		t.Fatalf("PluginSkills(missing) = %#v, want nil", missing)
+	}
+	if blank := c.PluginSkills(""); blank != nil {
+		t.Fatalf("PluginSkills(blank) = %#v, want nil", blank)
+	}
+	var nilCfg *projectconfig.Config
+	if gotNil := nilCfg.PluginSkills(demoDir); gotNil != nil {
+		t.Fatalf("nil.PluginSkills() = %#v, want nil", gotNil)
+	}
 }

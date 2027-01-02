@@ -653,3 +653,101 @@ func TestActiveImportMetadataTracksLoadedItems(t *testing.T) {
 		t.Fatalf("import metadata leaked between snapshots: %+v", second.Config.Imported)
 	}
 }
+
+func TestPluginSkillsImportedUserHomePlugin(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	plugDir := filepath.Join(home, ".gemini", "config", "plugins", "workflow")
+	write(t, plugDir, "plugin.json", `{"name":"workflow"}`)
+	directPath := write(t, plugDir, "skills/session-ws/SKILL.md", "---\nname: session-ws\n---\nDIRECT")
+	write(t, plugDir, "skills/overridden/SKILL.md", "---\nname: overridden\n---\nPLUGIN_OLD")
+	write(t, plugDir, "commands/helper.md", "COMMAND_ONLY")
+
+	// Symlinked skill directory inside the imported plugin bundle.
+	extSkillDir := filepath.Join(home, "external-skills", "linked-skill")
+	linkedPath := write(t, extSkillDir, "SKILL.md", "---\nname: linked-skill\n---\nLINKED")
+	if err := os.Symlink(extSkillDir, filepath.Join(plugDir, "skills", "linked-skill")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Workspace-local skill overrides the plugin's overridden skill.
+	write(t, repo, ".agents/skills/overridden/SKILL.md", "---\nname: overridden\n---\nREPO_NEW")
+
+	// Non-.gemini imported plugin (local provider under ~/.claude/plugins/...) to verify provider/path neutrality.
+	localPlugDir := filepath.Join(home, ".claude", "plugins", "local-tools")
+	write(t, localPlugDir, "plugin.json", `{"name":"local-tools"}`)
+	localSkillPath := write(t, localPlugDir, "skills/lint-check/SKILL.md", "---\nname: lint-check\n---\nLINT")
+
+	// Directory without SKILL.md whose name matches an earlier selected skill must not claim it.
+	standaloneSkill := write(t, home, ".agents/skills/standalone/SKILL.md", "---\nname: standalone\n---\nSTANDALONE")
+	if err := os.MkdirAll(filepath.Join(plugDir, "skills", "standalone"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := projectconfig.LoadOptions{
+		HomeDir:           home,
+		SkipHomeAncestors: true,
+		Selected: []projectconfig.SelectedImport{
+			{Provider: "local", ID: "standalone", Name: "standalone", Path: standaloneSkill, Facet: "skills"},
+			{Provider: "agy", ID: "workflow", Name: "workflow", BundleDir: plugDir, Facet: "plugins"},
+			{Provider: "local", ID: "local-tools", Name: "local-tools", BundleDir: localPlugDir, Facet: "plugins"},
+		},
+	}
+	cache := projectconfig.NewFoundationCache()
+	snap, err := cache.ResolveWithOptions(context.Background(), repo, opts)
+	if err != nil {
+		t.Fatalf("ResolveWithOptions: %v", err)
+	}
+	resolvedPlug, err := filepath.EvalSymlinks(plugDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedDirect, err := filepath.EvalSymlinks(directPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLinked, err := filepath.EvalSymlinks(linkedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLocalPlug, err := filepath.EvalSymlinks(localPlugDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolvedLocalSkill, err := filepath.EvalSymlinks(localSkillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := snap.Config.PluginSkills(resolvedPlug)
+	if len(got) != 2 || got["session-ws"] != resolvedDirect || got["linked-skill"] != resolvedLinked {
+		t.Fatalf("PluginSkills(imported) = %#v, want session-ws=%q and linked-skill=%q", got, resolvedDirect, resolvedLinked)
+	}
+	if _, ok := got["helper"]; ok {
+		t.Fatalf("command leaked into PluginSkills: %#v", got)
+	}
+	if _, ok := got["overridden"]; ok {
+		t.Fatalf("overridden skill leaked into PluginSkills: %#v", got)
+	}
+	if _, ok := got["standalone"]; ok {
+		t.Fatalf("missing SKILL.md claimed earlier skill in PluginSkills: %#v", got)
+	}
+
+	gotLocal := snap.Config.PluginSkills(resolvedLocalPlug)
+	if len(gotLocal) != 1 || gotLocal["lint-check"] != resolvedLocalSkill {
+		t.Fatalf("PluginSkills(local imported) = %#v, want lint-check=%q", gotLocal, resolvedLocalSkill)
+	}
+
+	// Warm cache hit preserves PluginSkills via cloneConfig.
+	warm, err := cache.ResolveWithOptions(context.Background(), repo, opts)
+	if err != nil || !warm.Hit {
+		t.Fatalf("expected warm cache hit, err=%v hit=%v", err, warm.Hit)
+	}
+	warmGot := warm.Config.PluginSkills(resolvedPlug)
+	if len(warmGot) != 2 || warmGot["session-ws"] != resolvedDirect || warmGot["linked-skill"] != resolvedLinked {
+		t.Fatalf("warm PluginSkills(imported) = %#v", warmGot)
+	}
+	warmLocal := warm.Config.PluginSkills(resolvedLocalPlug)
+	if len(warmLocal) != 1 || warmLocal["lint-check"] != resolvedLocalSkill {
+		t.Fatalf("warm PluginSkills(local imported) = %#v", warmLocal)
+	}
+}

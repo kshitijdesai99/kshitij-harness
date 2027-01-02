@@ -288,3 +288,51 @@ print(json.dumps({
 		t.Fatalf("unexpected context metadata: %+v", got.Context[0])
 	}
 }
+
+func TestContextSkillsJSONMarshaling(t *testing.T) {
+	emptyNil, err := json.Marshal(pluginhooks.Context{
+		Plugin: "demo",
+		Event:  pluginhooks.SessionStart,
+		Kind:   "systemMessage",
+		Text:   "hi",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(emptyNil), `"skills"`) {
+		t.Fatalf("expected nil skills omitted, got %s", emptyNil)
+	}
+
+	emptyMap, err := json.Marshal(pluginhooks.Context{
+		Plugin: "demo",
+		Event:  pluginhooks.SessionStart,
+		Kind:   "systemMessage",
+		Text:   "hi",
+		Skills: map[string]string{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(emptyMap), `"skills"`) {
+		t.Fatalf("expected empty skills map omitted, got %s", emptyMap)
+	}
+
+	populated, err := json.Marshal(pluginhooks.Context{
+		Plugin:     "demo",
+		PluginRoot: "/plugins/demo",
+		Event:      pluginhooks.SessionStart,
+		Kind:       "systemMessage",
+		Text:       "hi",
+		Skills: map[string]string{
+			"z-skill": "/plugins/demo/skills/z-skill/SKILL.md",
+			"a-skill": "/plugins/demo/skills/a-skill/SKILL.md",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"skills":{"a-skill":"/plugins/demo/skills/a-skill/SKILL.md","z-skill":"/plugins/demo/skills/z-skill/SKILL.md"}`
+	if !strings.Contains(string(populated), want) {
+		t.Fatalf("expected deterministic sorted skills in JSON:\ngot:  %s\nwant: %s", populated, want)
+	}
+}
