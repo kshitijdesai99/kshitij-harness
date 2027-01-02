@@ -32,6 +32,10 @@ interface MemoryPageProps {
 
 const KINDS = ['', 'instruction', 'gotcha', 'fact', 'decision', 'summary', 'reference']
 
+export function canToggleImportance(kind: string): boolean {
+  return kind !== 'summary' && kind !== 'reference'
+}
+
 function fmtDate(iso: string): string {
   try {
     return new Date(iso).toLocaleString(undefined, {
@@ -216,6 +220,7 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
   }
 
   const handleToggleImportance = async (note: MemoryNoteView) => {
+    if (!canToggleImportance(note.kind)) return
     const next = note.importance === 'critical' ? 'normal' : 'critical'
     try {
       await setMemoryImportance(note.id, next)
@@ -523,15 +528,17 @@ export function MemoryPage({ onOpenSettings, onError }: MemoryPageProps) {
                     <span className="memory-note-key">{n.key}</span>
                     <span className="worker-badge">{n.kind}</span>
                     <span className="worker-badge">{n.source}</span>
-                    <button
-                      type="button"
-                      className={`importance-pill ${n.importance === 'critical' ? 'is-critical' : ''}`}
-                      onClick={() => void handleToggleImportance(n)}
-                      title="Toggle critical importance"
-                    >
-                      <Flame size={11} />
-                      <span>{n.importance === 'critical' ? 'critical' : 'normal'}</span>
-                    </button>
+                    {canToggleImportance(n.kind) && (
+                      <button
+                        type="button"
+                        className={`importance-pill ${n.importance === 'critical' ? 'is-critical' : ''}`}
+                        onClick={() => void handleToggleImportance(n)}
+                        title="Toggle critical importance"
+                      >
+                        <Flame size={11} />
+                        <span>{n.importance === 'critical' ? 'critical' : 'normal'}</span>
+                      </button>
+                    )}
                     <span className="memory-note-date">{fmtDate(n.created_at)}</span>
                     <div className="memory-note-actions">
                       {confirming ? (
