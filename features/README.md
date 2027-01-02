@@ -16,7 +16,10 @@ Shared guides include [architecture](architecture.md), [development](development
 | [Web search](web-search.md) | 2026-09-28 | Visible search/open/find actions; hosted schema activated on demand |
 | [Browser use](browser-use.md) | 2026-12-31 | Isolated `WorkflowBrowser` worker via native Go CDP (`chromedp`), origin approvals, and host-verified facts |
 | [Repository map (retired)](repository-map.md) | 2026-09-28 | Opt-in from 2026-09-29; removed 2026-12-09 in favor of on-demand inspection |
-| [Project configuration](project-configuration.md) | 2026-10-30 | Skills in `.claude`, `.codex` and `.agents`, compact on-demand context, validated assignment foundations, local plugins and explicitly trusted bounded hooks, MCP OAuth and connector inventory |
+| [Project configuration](project-configuration.md) | 2026-10-30 | Workspace-local `.claude`, `.codex`, and `.agents` discovery, opt-in user-home imports, target workspaces, and assignment foundations |
+| [Local plugins and hooks](plugins-and-hooks.md) | 2026-10-30 | Namespaced plugin bundles, explicitly trusted bounded lifecycle hooks, and double-gated personal Codex hooks |
+| [MCP connections and OAuth](mcp.md) | 2026-10-30 | Stdio and Streamable HTTP servers, startup trust, `/connector` inventory, and native HTTP OAuth |
+| [Tool discovery and compact context](tool-discovery.md) | 2026-11-03 | On-demand `tool_registry` / `tool_invoke`, deferred web search activation, and `/project diagnostics` |
 
 ## Interactive control
 

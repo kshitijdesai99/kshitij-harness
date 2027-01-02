@@ -15,7 +15,7 @@ Automatic command approval is **on by default**. `--auto=false` enables prompts 
 - Turning auto off restores command approval prompts; configured safe commands can still run without a prompt. It does not change filesystem access or add edit prompts.
 - [Workers](worker-lifecycle.md) and [new/forked chats](chat-branches.md) inherit the active approval policy.
 - Denied command approval stops the command before execution. OS permission failures and edit-path validation can still stop operations; commands and edit batches do not roll back earlier effects.
-- MCP startup trust and per-call approval also use auto policy; see [project configuration](project-configuration.md#mcp-and-safety).
+- MCP startup trust and per-call approval also use auto policy; see [MCP and safety](mcp.md#mcp-and-safety).
 - Approval is not a correctness guarantee or a filesystem security boundary.
 
 ## Evolution

@@ -20,8 +20,9 @@ Use this map to find the owning package; linked feature pages explain behavior a
 | [`internal/image`](../internal/image/) | Image attachment reading and clipboard snapshots | [Images](images.md) |
 | [`internal/learn`](../internal/learn/) | Background extraction and learning safeguards | [Learning queue](learning-queue.md), [origin protections](learning-origin.md) |
 | [`internal/memory`](../internal/memory/) | Versioned storage, retrieval, and reference bundles | [Knowledge store](knowledge-store.md), [hybrid retrieval](hybrid-retrieval.md), [portability](procedure-portability.md) |
-| [`internal/mcp`](../internal/mcp/) | Trusted external MCP connections and protocol calls | [Project configuration](project-configuration.md) |
-| [`internal/projectconfig`](../internal/projectconfig/) | Workspace-local discovery, opt-in user-home imports, validated assignment foundations, and capability references | [Project configuration](project-configuration.md) |
+| [`internal/mcp`](../internal/mcp/) | Trusted external MCP connections and protocol calls | [MCP](mcp.md) |
+| [`internal/pluginhooks`](../internal/pluginhooks/) | Bounded plugin lifecycle runner and private projections | [Local plugins and hooks](plugins-and-hooks.md) |
+| [`internal/projectconfig`](../internal/projectconfig/) | Workspace-local discovery, opt-in user-home imports, validated assignment foundations, and capability references | [Project configuration](project-configuration.md), [plugins and hooks](plugins-and-hooks.md) |
 | [`internal/provider`](../internal/provider/) | Provider contract and protocol adapters | [Provider state](provider-state.md), [connection recovery](connection-recovery.md) |
 | [`internal/session`](../internal/session/) | Saved session files and state | [Saved sessions](saved-sessions.md) |
 | [`internal/terminal`](../internal/terminal/) | Input, rendering, and terminal feedback | [Input](input.md), [Markdown](markdown.md), [feedback](terminal-feedback.md) |
@@ -62,7 +63,7 @@ The [provider contract](../internal/provider/provider.go) owns protocol state, s
 
 [Markdown rendering](markdown.md) owns whole-reply presentation; [terminal feedback](terminal-feedback.md) and [turn metrics](turn-metrics.md) expose runtime signals. [Keyword recall](keyword-recall.md) and optional [hybrid retrieval](hybrid-retrieval.md) select bounded memory context; details load on demand.
 
-Conversation history, [durable knowledge](knowledge-store.md), and [project configuration](project-configuration.md) are separate. Retrieved notes, project capabilities, and [procedure assets](procedure-loading.md) are reference data, not execution authority. The application owns MCP startup trust and per-call approval; tools and external servers operate subject to OS permissions, without kh filesystem confinement.
+Conversation history, [durable knowledge](knowledge-store.md), and [project configuration](project-configuration.md) are separate. Retrieved notes, project capabilities, and [procedure assets](procedure-loading.md) are reference data, not execution authority. The application owns [MCP startup trust](mcp.md#mcp-and-safety) and per-call approval; tools and external servers operate subject to OS permissions, without kh filesystem confinement.
 
 ## Design boundaries
 

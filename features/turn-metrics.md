@@ -10,7 +10,7 @@ Per-turn statistics show foreground Codex response requests (including retry att
 
 The context count does not wait for a model limit. The first statistics read with usage starts a bounded background catalog lookup, at most once per Codex provider instance. Later turns can display the limit for the selected model if it is available; pending, failed, or missing results leave the context count visible without a limit or percentage. The lookup does not refresh credentials or change usage totals.
 
-The [roughly 5,000-token routine-context target](project-configuration.md#compact-context-and-tool-discovery) is not a universal history cap or a guaranteed measured total. Binding guidance, user input, loaded references, tool results, and accumulated conversation history can increase actual context; use provider-reported turn metrics to assess a real request.
+The [roughly 5,000-token routine-context target](tool-discovery.md#context-target-and-diagnostics) is not a universal history cap or a guaranteed measured total. Binding guidance, user input, loaded references, tool results, and accumulated conversation history can increase actual context; use provider-reported turn metrics to assess a real request.
 
 An identical-prompt provider comparison reported **2,239 input tokens without hosted web search** versus **6,703 with it**, with zero tool calls in either run. This isolates hosted-schema overhead for that comparison, not the full CLI greeting or a universal saving. A subsequent fresh full CLI greeting using the unchanged real-HOME configuration exited successfully and displayed **2.3k input tokens** (rounded to 0.1k), with zero tool or hosted-search actions. That CLI reading is distinct from the exact controlled comparison.
 

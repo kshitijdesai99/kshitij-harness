@@ -46,7 +46,7 @@ To change the defaults, add the settings you want to override to `~/.kh/config.j
 { "effort": "high" }
 ```
 
-Command-line flags override saved settings. See [project configuration](features/project-configuration.md) for skills in `.claude`, `.codex` and `.agents`, local plugins, slash commands and Model Context Protocol (MCP) tools.
+Command-line flags override saved settings. See [project configuration](features/project-configuration.md) for skills in `.claude`, `.codex` and `.agents` and slash commands, [local plugins and hooks](features/plugins-and-hooks.md) for bundles and lifecycle hooks, and [MCP](features/mcp.md) for Model Context Protocol tools.
 
 **Commands run with automatic approval by default.** kh can access files anywhere your operating system permissions allow, including outside the launch folder. Review [approval controls](features/write-approvals.md) before delegating work and [inspect the workspace](features/project-configuration.md#target-workspaces) when targeting another project.
 

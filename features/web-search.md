@@ -6,7 +6,7 @@ Introduced 2026-09-28 · commit `e192d21`.
 
 ## Current behavior
 
-Codex hosted search is available by default through `web_search`, but the CLI defers its schema until needed. Discover and describe `enable_web_search` through [`tool_registry`](project-configuration.md#compact-context-and-tool-discovery), then invoke it through `tool_invoke` with `arguments: {}`. Activation is idempotent and performs no search or network request itself; hosted search, open-page, and find-text actions become available on the next provider step and are used directly, not through `tool_invoke`. With `web_search: false`, the activation tool is not registered.
+Codex hosted search is available by default through `web_search`, but the CLI defers its schema until needed. Discover and describe `enable_web_search` through [`tool_registry`](tool-discovery.md#tool-discovery), then invoke it through `tool_invoke` with `arguments: {}`. Activation is idempotent and performs no search or network request itself; hosted search, open-page, and find-text actions become available on the next provider step and are used directly, not through `tool_invoke`. With `web_search: false`, the activation tool is not registered.
 
 Search runs provider-side; this is not a local browser or scraping tool. Fresh non-web requests avoid the hosted schema, without eagerly exposing other tool schemas or capability catalogs.
 

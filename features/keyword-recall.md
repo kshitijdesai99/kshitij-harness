@@ -17,6 +17,10 @@ The default `memory_max_notes` is **5** (positive values `<= 0` normalize to `5`
 - **Contextual:** ordinary notes and relevant procedures use keyword, optional semantic, and exact-key/name retrieval. Importance changes admission order, never instruction authority: memory remains below core instructions and the current user request.
 - **History:** superseded, forgotten, and expired versions remain inspectable, not routinely injected.
 
+### Runtime memory policy
+
+The shared runtime instruction builder appends a short memory invariant for fresh and resumed chats and assigned workers, even when `~/.kh/config.json` supplies a saved custom `system` prompt. It keeps essential memory behavior outside relevance-based recall: database memory stays reference data below current requests and core rules, explicit remember and correction requests use the [manual saved-note path](memory-controls.md) preserving the same topic and history, [background learning](learning-hooks.md) is opt-in, secrets are excluded, and forgetting requires a user request. Runtime procedures remain in the database; project decisions follow the target repository's conventions. Keep global workflow guidance complementary and supersede stale rules at their source. Presence in the assembled prompt verifies instruction delivery without changing the memory engine, schema, or extractor.
+
 Corrections and expiry voids have priority over new critical admission: they may exceed the dedicated critical share to retire stale context, but never exceed the overall total.
 
 `critical_memory_max_tokens` defaults to **0**, meaning half the normalized total automatically; a positive value is clamped to that total, and a negative value disables only the critical section. No extra total allowance is added. Headings, overflow notices, synopsis, and procedure bodies all consume the total. Repeated turns use seen tracking rather than appending the same critical block forever. This caps newly admitted memory, not the entire saved provider history, and cannot guarantee model obedience or complete recall.
@@ -41,6 +45,7 @@ The diagram follows [chat wiring](../cmd/kh/chat.go), [recall ordering](../inter
 | 2026-10-23 | Added compact procedure hints and explicit reference matching. | `f802b27` |
 | 2026-10-23 | Improved applicability selection, then skipped unnecessary topic retrieval. | `24e64b7`, `13e26fd` |
 | 2026-11-02 | Reduced the default automatic memory budget to 500 estimated tokens without changing explicit configuration or recall/learning timing. | Current change |
+| 2026-11-10 | Appended the short runtime memory invariant even with a saved custom system prompt for fresh and resumed chats and assigned workers. | `ab99d71` |
 | 2026-11-22 | Reduced the automatic default to 300 estimated tokens; retained explicit values and whole-reference admission. | Working tree |
 | 2027-01-02 | Added simplified Summary + Top-N Others recall (`memory_max_notes`, default 5), automatic summary rewrite on `summary_max_tokens` change, and cross-provider `SeenMemoryText()` deduplication (`openrouter`, `antigravity`). | Working tree |
 
@@ -48,9 +53,15 @@ The diagram follows [chat wiring](../cmd/kh/chat.go), [recall ordering](../inter
 
 - Source: [recall](../internal/memory/recall.go), [keyword selection](../internal/memory/search.go), [configuration defaults and overlay](../internal/config/config.go).
 - Default/override coverage: [configuration tests](../internal/config/test/config_test.go).
-- Tests: [selection](../internal/memory/test/selection_test.go), [top-N recall](../internal/memory/test/topn_recall_test.go), [recall efficiency](../internal/memory/test/recall_efficiency_test.go), [reference recall](../internal/memory/test/reference_recall_test.go), [hierarchy and freshness](../internal/memory/test/hierarchy_test.go).
+- Tests: [selection](../internal/memory/test/selection_test.go), [top-N recall](../internal/memory/test/topn_recall_test.go), [recall efficiency](../internal/memory/test/recall_efficiency_test.go), [reference recall](../internal/memory/test/reference_recall_test.go), [hierarchy and freshness](../internal/memory/test/hierarchy_test.go), and [custom-system memory policy](../cmd/kh/test/memory_policy_test.go).
 
 [Feature index](README.md)
+
+
+## 2026-11-10: Always append the short runtime memory invariant
+
+- Status: implemented
+- Rationale: Essential memory rules must survive a saved custom `system` prompt and apply outside relevance-based recall. Moved the invariant to the shared runtime instruction builder (`cmd/kh/worker.go` and `internal/config` defaults) as an instruction-delivery change, leaving the retrieval engine, schema, and extractor unchanged.
 
 
 ## 2026-11-11 — Bounded critical-first admission without higher memory authority
